@@ -1,97 +1,154 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "tsim Documentation"
+description: "GPU-accelerated quantum circuit sampler via ZX-calculus stabilizer rank decomposition"
 ---
 
-## Setting up
+<div className="bg-white rounded-lg p-8 mb-8 border border-[#cccccc]">
+  <h1 className="text-4xl font-bold text-[#b21e1e] mb-4" style={{ fontFamily: 'Times New Roman, serif' }}>
+    tsim
+  </h1>
+  <p className="text-lg text-[#000000] mb-6" style={{ fontFamily: 'Times New Roman, serif' }}>
+    A GPU-accelerated circuit sampler for universal quantum circuits based on ZX-calculus stabilizer rank decomposition. 
+    Tsim feels just like Stim, but supports non-Clifford gates.
+  </p>
+</div>
 
-Get your documentation site up and running in minutes.
+## Get Started
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
+<CardGroup cols={2}>
   <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
+    title="Installation"
+    icon="download"
+    href="/installation"
   >
-    Edit your docs locally and preview them in real time.
+    Install tsim with pip or uv and get started in seconds
   </Card>
   <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
+    title="Quickstart"
+    icon="rocket"
+    href="/quickstart"
   >
-    Customize the design and colors of your site to match your brand.
-  </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+    Build your first quantum circuit and sample from it
   </Card>
   <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
+    title="Migrating from Stim"
+    icon="code-compare"
+    href="/guides/migrating-from-stim"
   >
-    Auto-generate API documentation from OpenAPI specifications.
-  </Card>
-</Columns>
-
-## Create beautiful pages
-
-Everything you need to create world-class documentation.
-
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+    Learn how to migrate your existing Stim code to tsim
   </Card>
   <Card
-    title="Code samples"
+    title="GPU Acceleration"
+    icon="microchip"
+    href="/guides/gpu-acceleration"
+  >
+    Enable GPU support for faster sampling with JAX
+  </Card>
+</CardGroup>
+
+## Key Features
+
+<CardGroup cols={3}>
+  <Card
+    title="Clifford+T Simulation"
+    icon="diagram-project"
+  >
+    Fast sampling from circuits with non-Clifford gates via stabilizer rank decomposition
+  </Card>
+  <Card
+    title="Stim Compatible"
+    icon="code-merge"
+  >
+    Drop-in replacement for Stim with support for all Stim instructions
+  </Card>
+  <Card
+    title="Non-Clifford Gates"
+    icon="grid-2-plus"
+  >
+    Support for T, T_DAG, R_X, R_Y, R_Z, and U3 gates
+  </Card>
+  <Card
+    title="GPU Accelerated"
+    icon="bolt"
+  >
+    Leverage CUDA GPUs via JAX for high-performance sampling
+  </Card>
+  <Card
+    title="ZX-Calculus"
+    icon="atom"
+  >
+    Automatic circuit simplification using ZX-calculus rewrite rules
+  </Card>
+  <Card
+    title="Noise Models"
+    icon="wave-pulse"
+  >
+    Full support for Pauli noise channels and detector error models
+  </Card>
+</CardGroup>
+
+## Core Concepts
+
+<CardGroup cols={2}>
+  <Card
+    title="Circuits"
+    icon="sitemap"
+    href="/concepts/circuits"
+  >
+    Learn how to build and manipulate quantum circuits
+  </Card>
+  <Card
+    title="Gates"
+    icon="cube"
+    href="/concepts/gates"
+  >
+    Understand the supported gate set and instructions
+  </Card>
+  <Card
+    title="Samplers"
+    icon="dice"
+    href="/concepts/samplers"
+  >
+    Compile circuits into efficient measurement samplers
+  </Card>
+  <Card
+    title="Detectors & Observables"
+    icon="magnifying-glass"
+    href="/concepts/detectors-observables"
+  >
+    Work with detectors and observables for QEC
+  </Card>
+</CardGroup>
+
+## API Reference
+
+<CardGroup cols={2}>
+  <Card
+    title="Circuit"
     icon="code"
-    href="/essentials/code"
+    href="/api/circuit"
   >
-    Add sample code to demonstrate how to use your product.
+    The main Circuit class for building quantum circuits
   </Card>
   <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
+    title="CompiledMeasurementSampler"
+    icon="flask"
+    href="/api/compiled-measurement-sampler"
   >
-    Display images and other media.
+    Sample measurement outcomes from compiled circuits
   </Card>
   <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
+    title="CompiledDetectorSampler"
+    icon="vial"
+    href="/api/compiled-detector-sampler"
   >
-    Write once and reuse across your docs.
+    Sample detector and observable outcomes
   </Card>
-</Columns>
-
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+  <Card
+    title="Gates Reference"
+    icon="book"
+    href="/api/gates/clifford-gates"
+  >
+    Complete reference for all supported gates
+  </Card>
+</CardGroup>

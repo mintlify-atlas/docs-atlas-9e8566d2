@@ -1,0 +1,375 @@
+---
+title: Migrating from Stim
+description: Learn how to migrate your existing Stim code to tsim
+---
+
+## Overview
+
+Tsim is designed to feel just like [Stim](https://github.com/quantumlib/Stim), but with support for non-Clifford gates. For many existing scripts, replacing `stim` with `tsim` should work immediately.
+
+<Note>
+Tsim mirrors the Stim API and currently supports all [Stim gates](https://github.com/quantumlib/Stim/wiki/Stim-v1.9-Gate-Reference), plus additional non-Clifford gates like T, T_DAG, and arbitrary rotation gates.
+</Note>
+
+## What Works the Same
+
+### Circuit Construction
+
+Circuit construction uses the same syntax and API as Stim:
+
+<CodeGroup>
+```python Stim
+import stim
+
+c = stim.Circuit("""
+    H 0
+    CNOT 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]
+""")
+```
+
+```python Tsim
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    CNOT 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]
+""")
+```
+</CodeGroup>
+
+### Compilation and Sampling
+
+The sampler API is identical:
+
+```python
+# Works the same in both stim and tsim
+sampler = c.compile_detector_sampler()
+samples = sampler.sample(shots=1000)
+```
+
+### Supported Instructions
+
+All Stim instructions are supported:
+- **Clifford gates**: H, S, S_DAG, X, Y, Z, CX, CY, CZ, SWAP, etc.
+- **Measurements**: M, MX, MY, MZ, MR, MPP
+- **Noise channels**: DEPOLARIZE1, DEPOLARIZE2, PAULI_CHANNEL_1, PAULI_CHANNEL_2, X_ERROR, Y_ERROR, Z_ERROR
+- **Annotations**: DETECTOR, OBSERVABLE_INCLUDE, TICK, QUBIT_COORDS
+- **Control flow**: REPEAT blocks
+
+### Circuit Methods
+
+Most circuit methods work identically:
+
+```python
+c.num_qubits          # Number of qubits
+c.num_measurements    # Number of measurements
+c.num_detectors       # Number of detectors
+c.num_observables     # Number of observables
+c.flattened()         # Flatten REPEAT blocks
+c.without_noise()     # Remove noise operations
+```
+
+## What's Different
+
+### Non-Deterministic Detectors
+
+The most important difference is how tsim handles detectors:
+
+<Warning>
+**Key Difference:** Tsim simulates actual detector samples, while Stim reports detection *flips* (samples XORed with a noiseless reference).
+</Warning>
+
+<CodeGroup>
+```python Stim Behavior
+import stim
+
+c = stim.Circuit("""
+    X 0
+    M 0
+    DETECTOR rec[-1]
+""")
+sampler = c.compile_detector_sampler()
+samples = sampler.sample(shots=100)
+print(samples)  # All False (no flips from reference)
+```
+
+```python Tsim Behavior
+import tsim
+
+c = tsim.Circuit("""
+    X 0
+    M 0
+    DETECTOR rec[-1]
+""")
+sampler = c.compile_detector_sampler()
+samples = sampler.sample(shots=100)
+print(samples)  # All True (actual detector values)
+```
+</CodeGroup>
+
+This difference matters when:
+- Building QEC decoders that expect absolute detector values
+- Analyzing detector statistics
+- Comparing outputs between Stim and Tsim
+
+### Non-Deterministic Observables
+
+Tsim allows observables to be non-deterministic under noiseless execution:
+
+```python
+c = tsim.Circuit("""
+    H 0
+    M 0
+    OBSERVABLE_INCLUDE(0) rec[-1]
+""")
+
+# This is valid in tsim, would be rejected by Stim
+dem = c.detector_error_model(allow_gauge_detectors=True)
+```
+
+### Non-Clifford Gates
+
+Tsim supports additional non-Clifford gates that Stim doesn't:
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    T 0              # T gate (π/4 phase)
+    T_DAG 1          # T† gate
+    R_X(0.5) 2       # Arbitrary rotation around X
+    R_Y(0.25) 3      # Arbitrary rotation around Y
+    R_Z(1.0) 4       # Arbitrary rotation around Z
+    U3(0.5, 0.25, 0.125) 5  # General single-qubit unitary
+""")
+```
+
+<Note>
+Rotation angles are specified as multiples of π. For example, `R_X(0.5)` rotates by π/2.
+</Note>
+
+### Performance Characteristics
+
+Stim and tsim have different performance profiles:
+
+| Aspect | Stim | Tsim |
+|--------|------|------|
+| **Clifford circuits** | Extremely fast | Slower (uses ZX-calculus) |
+| **Non-Clifford gates** | Not supported | Efficient for low T-count |
+| **GPU acceleration** | Not available | Available via JAX |
+| **Memory usage** | Very efficient | Higher (stores ZX graphs) |
+
+## Migration Steps
+
+<Steps>
+  <Step title="Install tsim">
+    Install tsim with pip or uv:
+    ```bash
+    pip install bloqade-tsim
+    # For GPU support:
+    pip install "bloqade-tsim[cuda13]"
+    ```
+  </Step>
+
+  <Step title="Replace imports">
+    Update your import statements:
+    ```python
+    # Old
+    import stim
+    # New
+    import tsim
+    ```
+  </Step>
+
+  <Step title="Test basic functionality">
+    Run your existing tests. Most code should work without changes:
+    ```python
+    circuit = tsim.Circuit("H 0\nCNOT 0 1\nM 0 1")
+    sampler = circuit.compile_detector_sampler()
+    samples = sampler.sample(shots=1000)
+    ```
+  </Step>
+
+  <Step title="Adjust detector expectations">
+    If your code depends on detector flip behavior, adjust for absolute values:
+    ```python
+    # If you need flip behavior like Stim:
+    reference = circuit.without_noise().compile_detector_sampler().sample(1)[0]
+    samples = sampler.sample(shots=1000)
+    flips = samples ^ reference  # XOR with reference
+    ```
+  </Step>
+
+  <Step title="Add non-Clifford gates (optional)">
+    Take advantage of tsim's non-Clifford support:
+    ```python
+    circuit.append("T", 0)
+    circuit.append("R_Z", [1, 2, 3], arg=0.25)
+    ```
+  </Step>
+
+  <Step title="Optimize batch size for GPU">
+    If using GPU, tune the batch size parameter:
+    ```python
+    # Increase batch_size for better GPU utilization
+    samples = sampler.sample(shots=10000, batch_size=4096)
+    ```
+  </Step>
+</Steps>
+
+## Common Gotchas
+
+### 1. Detector Sample Interpretation
+
+<Warning>
+When comparing Stim and Tsim outputs, remember to account for the reference sample difference.
+</Warning>
+
+```python
+# To match Stim behavior from Tsim samples:
+reference = circuit.without_noise().compile_detector_sampler().sample(1)[0]
+tsim_flips = tsim_samples ^ reference
+# Now tsim_flips matches what Stim would return
+```
+
+### 2. T-Count Performance
+
+Tsim's performance degrades with high T-counts:
+
+<Tip>
+Keep T-count low (less than 100) for best performance. Tsim uses stabilizer rank decomposition, which has exponential cost in the number of T gates.
+</Tip>
+
+```python
+# Check T-count before sampling
+t_count = circuit.tcount()
+print(f"T-count: {t_count}")
+
+if t_count > 100:
+    print("Warning: High T-count may cause slow sampling")
+```
+
+### 3. Detector Error Model with Gauge Detectors
+
+When using non-deterministic detectors/observables:
+
+```python
+# Always use allow_gauge_detectors=True for non-deterministic circuits
+dem = circuit.detector_error_model(allow_gauge_detectors=True)
+```
+
+### 4. Circuit Inverse with Rotations
+
+Inverting circuits with rotation gates:
+
+```python
+circuit = tsim.Circuit("""
+    R_X(0.5) 0
+    R_Y(0.25) 1
+    U3(0.5, 0.25, 0.125) 2
+""")
+
+# Inverse properly handles rotation parameters
+inverse = circuit.inverse()
+```
+
+## API Compatibility
+
+### Fully Compatible Methods
+
+These methods work identically in Stim and Tsim:
+- `Circuit.__init__()`
+- `Circuit.append()`
+- `Circuit.append_from_stim_program_text()`
+- `compile_detector_sampler()`
+- `compile_sampler()`
+- Circuit properties: `num_qubits`, `num_measurements`, `num_detectors`, `num_observables`
+- Circuit transformations: `flattened()`, `without_noise()`, `copy()`
+
+### Tsim-Specific Methods
+
+These methods are unique to Tsim:
+- `get_graph()` - Get the ZX diagram representation
+- `get_sampling_graph()` - Get the ZX graph used for probability computation
+- `tcount()` - Count T gates in the circuit
+- `to_tensor()` - Convert to tensor representation
+- `to_matrix()` - Convert to matrix representation
+
+### Different Behavior
+
+These methods behave differently:
+- `detector_error_model()` - Allows non-deterministic observables in Tsim
+- `compile_detector_sampler().sample()` - Returns absolute values (Tsim) vs. flips (Stim)
+
+## Example: Full Migration
+
+Here's a complete example of migrating a Stim script:
+
+<CodeGroup>
+```python Before (Stim)
+import stim
+import numpy as np
+
+# Build circuit
+circuit = stim.Circuit()
+circuit.append("H", 0)
+circuit.append("CNOT", [0, 1])
+circuit.append("DEPOLARIZE2", [0, 1], 0.01)
+circuit.append("M", [0, 1])
+circuit.append("DETECTOR", [stim.target_rec(-1), stim.target_rec(-2)])
+
+# Sample detectors
+sampler = circuit.compile_detector_sampler()
+flips = sampler.sample(shots=10000)
+
+# Analyze
+error_rate = np.mean(flips)
+print(f"Error rate: {error_rate:.4f}")
+```
+
+```python After (Tsim)
+import tsim
+import numpy as np
+
+# Build circuit (same API)
+circuit = tsim.Circuit()
+circuit.append("H", 0)
+circuit.append("CNOT", [0, 1])
+circuit.append("DEPOLARIZE2", [0, 1], 0.01)
+circuit.append("M", [0, 1])
+circuit.append("DETECTOR", [tsim.target_rec(-1), tsim.target_rec(-2)])
+
+# Add non-Clifford gates (new capability)
+circuit.append("T", 0)
+
+# Sample detectors with GPU batching
+sampler = circuit.compile_detector_sampler()
+samples = sampler.sample(shots=10000, batch_size=2048)
+
+# Get flips from absolute samples
+reference = circuit.without_noise().compile_detector_sampler().sample(1)[0]
+flips = samples ^ reference
+
+# Analyze (same)
+error_rate = np.mean(flips)
+print(f"Error rate: {error_rate:.4f}")
+```
+</CodeGroup>
+
+## Getting Help
+
+If you encounter migration issues:
+
+<CardGroup cols={2}>
+  <Card title="GitHub Issues" icon="github" href="https://github.com/QuEraComputing/tsim/issues">
+    Report bugs or ask questions
+  </Card>
+  <Card title="API Reference" icon="book" href="/api-reference/introduction">
+    Detailed API documentation
+  </Card>
+</CardGroup>

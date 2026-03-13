@@ -1,0 +1,142 @@
+---
+title: Clifford Gates
+description: Reference for Clifford gates supported in tsim
+---
+
+## Overview
+
+Clifford gates form a special class of quantum gates that map Pauli operators to Pauli operators under conjugation. These gates can be simulated efficiently using stabilizer techniques and form the foundation of fault-tolerant quantum computing.
+
+TSIM supports all Clifford gates from the [Stim gate reference](https://github.com/quantumlib/Stim/wiki/Stim-v1.9-Gate-Reference), providing full compatibility with Stim circuits.
+
+## Single-Qubit Clifford Gates
+
+### Hadamard Gate
+
+The Hadamard gate swaps the X and Z axes:
+
+```python
+import tsim
+
+c = tsim.Circuit()
+c.append("H", 0)
+```
+
+**Variants:**
+- `H` or `H_XZ` - Standard Hadamard (swaps X and Z)
+- `H_XY` - Swaps X and Y axes
+- `H_YZ` - Swaps Y and Z axes
+
+### Phase Gates
+
+Phase gates rotate around the Z axis by specific angles:
+
+```python
+c.append("S", 0)        # π/2 rotation (sqrt(Z))
+c.append("S_DAG", 0)    # -π/2 rotation
+c.append("SQRT_Z", 0)   # Alias for S
+c.append("SQRT_Z_DAG", 0)  # Alias for S_DAG
+```
+
+### Sqrt Gates
+
+Square root gates for Pauli operators:
+
+```python
+# X-axis rotations
+c.append("SQRT_X", 0)      # π/2 rotation around X
+c.append("SQRT_X_DAG", 0)  # -π/2 rotation around X
+
+# Y-axis rotations
+c.append("SQRT_Y", 0)      # π/2 rotation around Y
+c.append("SQRT_Y_DAG", 0)  # -π/2 rotation around Y
+```
+
+### Axis Cycling Gates
+
+```python
+c.append("C_XYZ", 0)  # Right-handed: X → Y → Z → X
+c.append("C_ZYX", 0)  # Left-handed: Z → Y → X → Z
+```
+
+## Two-Qubit Clifford Gates
+
+### Controlled Gates
+
+```python
+# Standard controlled gates
+c.append("CNOT", [0, 1])  # Controlled-X (alias: CX)
+c.append("CZ", [0, 1])    # Controlled-Z
+c.append("CY", [0, 1])    # Controlled-Y
+
+# X-controlled gates (control in |-> state)
+c.append("XCX", [0, 1])
+c.append("XCY", [0, 1])
+c.append("XCZ", [0, 1])
+
+# Y-controlled gates (control in |-i> state)
+c.append("YCX", [0, 1])
+c.append("YCY", [0, 1])
+c.append("YCZ", [0, 1])
+
+# Z-controlled gates (aliases for standard controlled gates)
+c.append("ZCX", [0, 1])  # Same as CNOT
+c.append("ZCY", [0, 1])  # Same as CY
+c.append("ZCZ", [0, 1])  # Same as CZ
+```
+
+### SWAP and ISWAP
+
+```python
+c.append("SWAP", [0, 1])      # Standard swap
+c.append("ISWAP", [0, 1])     # Swap with i phase
+c.append("ISWAP_DAG", [0, 1]) # Swap with -i phase
+```
+
+### Two-Qubit Phase Gates
+
+These gates phase the -1 eigenspace of two-qubit Pauli observables:
+
+```python
+c.append("SQRT_XX", [0, 1])      # Phase XX eigenspace by i
+c.append("SQRT_XX_DAG", [0, 1])  # Phase XX eigenspace by -i
+
+c.append("SQRT_YY", [0, 1])      # Phase YY eigenspace by i
+c.append("SQRT_YY_DAG", [0, 1])  # Phase YY eigenspace by -i
+
+c.append("SQRT_ZZ", [0, 1])      # Phase ZZ eigenspace by i
+c.append("SQRT_ZZ_DAG", [0, 1])  # Phase ZZ eigenspace by -i
+```
+
+## Pauli Gates
+
+```python
+c.append("I", 0)  # Identity (advances row in circuit)
+c.append("X", 0)  # Pauli X (bit flip)
+c.append("Y", 0)  # Pauli Y
+c.append("Z", 0)  # Pauli Z (phase flip)
+```
+
+## Example: Bell State Preparation
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    CNOT 0 1
+    M 0 1
+""")
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=1000)
+print(samples)
+```
+
+## Complete Gate List
+
+For a complete reference of all Clifford gates supported in TSIM, see the [Stim v1.9 Gate Reference](https://github.com/quantumlib/Stim/wiki/Stim-v1.9-Gate-Reference).
+
+<Note>
+All Stim-compatible Clifford gates work identically in TSIM, making it easy to port existing Stim circuits.
+</Note>

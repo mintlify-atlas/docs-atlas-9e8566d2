@@ -1,0 +1,325 @@
+---
+title: 'CompiledDetectorSampler'
+description: 'Samples detector and observable outcomes from a quantum circuit'
+---
+
+The `CompiledDetectorSampler` class provides efficient sampling of detector events and logical observable outcomes from a compiled quantum circuit. This is primarily used for quantum error correction simulations.
+
+## Constructor
+
+```python
+CompiledDetectorSampler(circuit: Circuit, *, seed: int | None = None)
+```
+
+Create a detector sampler by compiling the circuit.
+
+<ParamField path="circuit" type="Circuit" required>
+  The quantum circuit to compile for detector sampling. The circuit must define detectors using DETECTOR instructions and optionally observables using OBSERVABLE_INCLUDE instructions.
+</ParamField>
+
+<ParamField path="seed" type="int | None" default="None">
+  Random seed for JAX random number generation. If None, a random seed is generated automatically.
+</ParamField>
+
+<Note>
+  The circuit must contain DETECTOR instructions to define detector events. Without detectors, the sampler will return an empty array.
+</Note>
+
+## Methods
+
+### sample
+
+```python
+sample(
+    shots: int,
+    *,
+    batch_size: int | None = None,
+    prepend_observables: bool = False,
+    append_observables: bool = False,
+    separate_observables: bool = False,
+    bit_packed: bool = False
+) -> np.ndarray | tuple[np.ndarray, np.ndarray]
+```
+
+Return detector samples from the circuit.
+
+<ParamField path="shots" type="int" required>
+  The number of times to sample every detector in the circuit.
+</ParamField>
+
+<ParamField path="batch_size" type="int | None" default="None">
+  The number of samples to process in each batch. When using a GPU, it is recommended to increase this value until VRAM is fully utilized for maximum performance. If None, all shots are processed in a single batch.
+</ParamField>
+
+<ParamField path="separate_observables" type="bool" default="False">
+  When True, the return value is a tuple `(detection_events, observable_flips)` instead of a flat detection_events array.
+</ParamField>
+
+<ParamField path="prepend_observables" type="bool" default="False">
+  When True, observables are included with the detectors and placed at the start of the results.
+</ParamField>
+
+<ParamField path="append_observables" type="bool" default="False">
+  When True, observables are included with the detectors and placed at the end of the results.
+</ParamField>
+
+<ParamField path="bit_packed" type="bool" default="False">
+  When True, results are bit-packed into uint8 arrays (8 bits per byte) for more compact storage.
+</ParamField>
+
+<ResponseField name="return" type="np.ndarray | tuple[np.ndarray, np.ndarray]">
+  - If `separate_observables=False`: Returns a numpy array of shape `(shots, num_detectors)` or `(shots, num_detectors + num_observables)` depending on observable options.
+  - If `separate_observables=True`: Returns a tuple `(detectors, observables)` where detectors has shape `(shots, num_detectors)` and observables has shape `(shots, num_observables)`.
+  - If `bit_packed=True`: Arrays are packed with dtype uint8.
+</ResponseField>
+
+<Warning>
+  Only one of `prepend_observables`, `append_observables`, or `separate_observables` should be True. If none are True, only detector samples are returned (observables are discarded).
+</Warning>
+
+## Examples
+
+### Basic Detector Sampling
+
+```python
+import tsim
+import numpy as np
+
+# Create a surface code circuit with detectors
+circuit = tsim.Circuit('''
+    # Prepare qubits
+    R 0 1 2 3
+    TICK
+    
+    # Syndrome extraction
+    H 1 3
+    TICK
+    CX 1 0 1 2 3 2 3 4
+    TICK
+    CX 1 2 3 4
+    TICK
+    H 1 3
+    TICK
+    
+    # Measurements
+    M 1 3
+    DETECTOR rec[-2]
+    DETECTOR rec[-1]
+''')
+
+sampler = circuit.compile_detector_sampler(seed=42)
+det_samples = sampler.sample(shots=1000)
+
+print(f"Shape: {det_samples.shape}")  # (1000, 2)
+print(f"Detection events: {np.sum(det_samples, axis=0)}")
+```
+
+### Sampling with Observables
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]
+    OBSERVABLE_INCLUDE(0) rec[-1]
+''')
+
+sampler = circuit.compile_detector_sampler()
+
+# Get detectors and observables separately
+detectors, observables = sampler.sample(
+    shots=1000,
+    separate_observables=True
+)
+
+print(f"Detectors shape: {detectors.shape}")
+print(f"Observables shape: {observables.shape}")
+
+# Or append observables to detector array
+all_samples = sampler.sample(
+    shots=1000,
+    append_observables=True
+)
+print(f"Combined shape: {all_samples.shape}")
+```
+
+### Bit-Packed Format
+
+```python
+import tsim
+import numpy as np
+
+circuit = tsim.Circuit('''
+    # Circuit with 16 detectors
+    R 0 1 2 3 4 5 6 7
+    H 0 1 2 3 4 5 6 7
+    M 0 1 2 3 4 5 6 7
+    DETECTOR rec[-1]
+    DETECTOR rec[-2]
+    # ... more detectors
+''')
+
+sampler = circuit.compile_detector_sampler()
+
+# Get bit-packed results
+bit_packed_samples = sampler.sample(
+    shots=10000,
+    bit_packed=True
+)
+
+print(f"Bit-packed shape: {bit_packed_samples.shape}")  # (10000, 2) for 16 detectors
+print(f"Dtype: {bit_packed_samples.dtype}")  # uint8
+
+# Unpack if needed
+unpacked = np.unpackbits(bit_packed_samples, axis=1, bitorder='little')
+print(f"Unpacked shape: {unpacked.shape}")  # (10000, 16)
+```
+
+## Performance Optimization
+
+### Batch Size Selection
+
+```python
+import tsim
+
+circuit = tsim.Circuit.from_file("large_circuit.stim")
+sampler = circuit.compile_detector_sampler()
+
+# For GPU: Use large batches
+samples = sampler.sample(
+    shots=1_000_000,
+    batch_size=10_000
+)
+
+# For CPU: Use smaller batches
+samples = sampler.sample(
+    shots=1_000_000,
+    batch_size=1_024
+)
+```
+
+### Memory-Efficient Sampling
+
+For very large simulations, use bit-packing to reduce memory usage:
+
+```python
+import tsim
+
+circuit = tsim.Circuit.from_file("qec_circuit.stim")
+sampler = circuit.compile_detector_sampler(seed=42)
+
+# Without bit-packing: ~95 MB for 1M shots × 100 detectors
+# With bit-packing: ~12 MB (8x reduction)
+samples = sampler.sample(
+    shots=1_000_000,
+    batch_size=5000,
+    bit_packed=True
+)
+
+print(f"Memory usage: {samples.nbytes / (1024**2):.1f} MB")
+```
+
+## Use Cases
+
+### Quantum Error Correction Analysis
+
+```python
+import tsim
+import numpy as np
+from scipy.stats import binomtest
+
+# Circuit with noise
+circuit = tsim.Circuit('''
+    R 0 1 2 3
+    TICK
+    H 0 2
+    TICK
+    CX 0 1 2 3
+    TICK
+    DEPOLARIZE2(0.01) 0 1 2 3
+    TICK
+    CX 0 1 2 3
+    TICK
+    H 0 2
+    TICK
+    M 0 1 2 3
+    DETECTOR rec[-4] rec[-3]
+    DETECTOR rec[-2] rec[-1]
+''')
+
+sampler = circuit.compile_detector_sampler(seed=123)
+samples = sampler.sample(shots=100000)
+
+# Analyze detector trigger rates
+trigger_rates = np.mean(samples, axis=0)
+print(f"Detector trigger rates: {trigger_rates}")
+
+# Statistical significance testing
+for i, rate in enumerate(trigger_rates):
+    result = binomtest(int(rate * 100000), 100000, 0.01)
+    print(f"Detector {i}: rate={rate:.4f}, p-value={result.pvalue:.4f}")
+```
+
+### Logical Error Rate Estimation
+
+```python
+import tsim
+import numpy as np
+
+# Surface code with logical observable
+circuit = tsim.Circuit.from_file("surface_code_d5.stim")
+sampler = circuit.compile_detector_sampler()
+
+# Sample detectors and logical observable
+detectors, observables = sampler.sample(
+    shots=1_000_000,
+    separate_observables=True,
+    batch_size=10_000
+)
+
+# Estimate logical error rate
+logical_errors = np.sum(observables[:, 0])  # First observable
+logical_error_rate = logical_errors / 1_000_000
+
+print(f"Logical errors: {logical_errors}")
+print(f"Logical error rate: {logical_error_rate:.6f}")
+```
+
+## Compilation Statistics
+
+The sampler provides detailed compilation statistics:
+
+```python
+import tsim
+
+circuit = tsim.Circuit.from_file("circuit.stim")
+sampler = circuit.compile_detector_sampler()
+
+print(sampler)
+# CompiledDetectorSampler(156 graphs, 12 error channel bits, 45 outputs for largest cc, 
+#                         ≤ 89 parameters, 1240 A terms, 567 B terms, 423 C terms, 
+#                         234 D terms, 8.7 MB)
+```
+
+This information helps understand:
+- Compilation complexity (number of graphs)
+- Noise model complexity (error channel bits)
+- Memory requirements
+- Sampling performance characteristics
+
+## Comparison with CompiledMeasurementSampler
+
+| Feature | CompiledDetectorSampler | CompiledMeasurementSampler |
+|---------|------------------------|---------------------------|
+| Output | Detector and observable outcomes | Raw measurement outcomes |
+| Primary use | Quantum error correction | Direct measurement sampling |
+| Required annotations | DETECTOR, OBSERVABLE_INCLUDE | Measurement operations |
+| Post-processing | Built-in detector computation | Manual computation from measurements |
+| Performance | Optimized for QEC workflows | Optimized for measurement sampling |
+
+<Note>
+  Use `CompiledDetectorSampler` for quantum error correction simulations where you need detector events. Use `CompiledMeasurementSampler` when you need raw measurement outcomes.
+</Note>

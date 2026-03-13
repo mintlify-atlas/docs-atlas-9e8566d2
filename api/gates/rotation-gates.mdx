@@ -1,0 +1,336 @@
+---
+title: Rotation Gates
+description: Reference for parametric rotation gates (R_X, R_Y, R_Z, U3)
+---
+
+## Overview
+
+Rotation gates allow arbitrary angle rotations around the Pauli axes. These parametric gates extend tsim beyond discrete gate sets like Clifford+T, enabling simulation of variational quantum algorithms and circuits with continuous parameters.
+
+<Note>
+Rotation gates are non-Clifford and increase simulation complexity. However, tsim can efficiently handle circuits with hundreds of qubits as long as the total number of non-Clifford operations remains manageable.
+</Note>
+
+## Parameter Format
+
+All rotation angles are specified as **multiples of π**. For example:
+- `R_Z(0.5)` applies a rotation of 0.5π = π/2
+- `R_X(1.0)` applies a rotation of 1.0π = π
+- `R_Y(0.25)` applies a rotation of 0.25π = π/4
+
+This convention matches common quantum computing frameworks and simplifies specification of common angles.
+
+## Single-Axis Rotation Gates
+
+### R_X Gate
+
+Rotation around the X axis by angle θ = α·π:
+
+$$
+R_X(\alpha) =
+\left(
+\begin{array}{cc}
+\cos(\alpha\pi/2) & -i \sin(\alpha\pi/2) \\
+-i \sin(\alpha\pi/2) & \cos(\alpha\pi/2)
+\end{array}
+\right)
+$$
+
+**Syntax:**
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# Rotate qubit 0 around X by π/2
+c.append("R_X", 0, arg=0.5)
+
+# Rotate qubit 1 around X by π/4
+c.append("R_X", 1, arg=0.25)
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    R_X(0.5) 0   # π/2 rotation
+    R_X(0.25) 1  # π/4 rotation
+    R_X(1.0) 2   # π rotation
+""")
+```
+
+### R_Y Gate
+
+Rotation around the Y axis by angle θ = α·π:
+
+$$
+R_Y(\alpha) =
+\left(
+\begin{array}{cc}
+\cos(\alpha\pi/2) & -\sin(\alpha\pi/2) \\
+\sin(\alpha\pi/2) & \cos(\alpha\pi/2)
+\end{array}
+\right)
+$$
+
+**Syntax:**
+
+```python
+c = tsim.Circuit()
+
+# Rotate qubit 0 around Y by π/2
+c.append("R_Y", 0, arg=0.5)
+
+# Rotate qubit 1 around Y by π/4
+c.append("R_Y", 1, arg=0.25)
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    R_Y(0.5) 0   # π/2 rotation
+    R_Y(0.25) 1  # π/4 rotation
+    R_Y(2.0) 2   # 2π rotation
+""")
+```
+
+### R_Z Gate
+
+Rotation around the Z axis by angle θ = α·π:
+
+$$
+R_Z(\alpha) =
+\left(
+\begin{array}{cc}
+e^{-i\alpha\pi/2} & 0 \\
+0 & e^{i\alpha\pi/2}
+\end{array}
+\right)
+$$
+
+**Syntax:**
+
+```python
+c = tsim.Circuit()
+
+# Rotate qubit 0 around Z by π/2
+c.append("R_Z", 0, arg=0.5)
+
+# Rotate qubit 1 around Z by π
+c.append("R_Z", 1, arg=1.0)
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    R_Z(0.5) 0   # π/2 rotation (equivalent to S gate)
+    R_Z(0.25) 1  # π/4 rotation (equivalent to T gate)
+    R_Z(1.0) 2   # π rotation (equivalent to Z gate)
+""")
+```
+
+<Note>
+For specific angles, rotation gates reduce to standard gates:
+- `R_Z(0.5)` = S gate (π/2 rotation)
+- `R_Z(0.25)` = T gate (π/4 rotation)  
+- `R_Z(1.0)` = Z gate (π rotation)
+- `R_X(0.5)` = SQRT_X gate
+- `R_Y(1.0)` = Y gate
+</Note>
+
+## U3 Gate - General Single-Qubit Unitary
+
+The U3 gate represents the most general single-qubit unitary with three parameters (θ, φ, λ), each specified as a multiple of π:
+
+$$
+U_3(\theta, \phi, \lambda) =
+\left(
+\begin{array}{cc}
+\cos(\theta\pi/2) & -e^{i\lambda\pi}\sin(\theta\pi/2) \\
+e^{i\phi\pi}\sin(\theta\pi/2) & e^{i(\phi+\lambda)\pi}\cos(\theta\pi/2)
+\end{array}
+\right)
+$$
+
+**Decomposition:**
+
+The U3 gate can be decomposed as:
+
+$$
+U_3(\theta, \phi, \lambda) = R_Z(\phi) \cdot R_Y(\theta) \cdot R_Z(\lambda)
+$$
+
+**Syntax:**
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# Apply U3 with θ=π/2, φ=π/4, λ=π/8
+c.append("U3", 0, arg=[0.5, 0.25, 0.125])
+
+# All three parameters required
+c.append("U3", 1, arg=[1.0, 0.5, 0.0])
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    U3(0.5, 0.25, 0.125) 0  # θ=π/2, φ=π/4, λ=π/8
+    U3(1.0, 0.5, 0.0) 1     # θ=π, φ=π/2, λ=0
+""")
+```
+
+## Implementation Details
+
+### Internal Representation
+
+Rotation gates are stored internally as identity gates with parametric tags:
+
+- `R_X(0.5)` becomes `I` with tag `"R_X(theta=0.5*pi)"`
+- `R_Y(0.25)` becomes `I` with tag `"R_Y(theta=0.25*pi)"`  
+- `R_Z(1.0)` becomes `I` with tag `"R_Z(theta=1.0*pi)"`
+- `U3(0.5, 0.25, 0.125)` becomes `I` with tag `"U3(theta=0.5*pi, phi=0.25*pi, lambda=0.125*pi)"`
+
+From `src/tsim/circuit.py:139-155`, the append method converts rotation gates:
+
+```python
+elif name in ("R_X", "R_Y", "R_Z"):
+    assert arg is not None, f"For {name} gates, an angle must be provided."
+    args = list(arg) if isinstance(arg, Iterable) else [arg]
+    assert len(args) == 1, f"For {name} gates, a single angle must be provided."
+    tag = f"{name}(theta={args[0]}*pi)"
+    name = "I"
+    arg = None
+elif name == "U3":
+    assert arg is not None and (
+        isinstance(arg, Iterable) and len(list(arg)) == 3
+    ), f"For U3 gates, three rotation angles must be provided."
+    theta, phi, lam = list(arg)
+    tag = f"U3(theta={theta}*pi, phi={phi}*pi, lambda={lam}*pi)"
+    name = "I"
+    arg = None
+```
+
+### ZX-Calculus Representation
+
+In the ZX-calculus graph:
+- R_X gates become X-spider vertices with parametric phases
+- R_Z gates become Z-spider vertices with parametric phases  
+- R_Y gates decompose into H_YZ · R_Z · H_YZ
+- U3 gates decompose into R_Z(φ) · R_Y(θ) · R_Z(λ)
+
+## Examples
+
+### Variational Circuit
+
+```python
+import tsim
+import numpy as np
+
+def create_ansatz(params):
+    """Create a simple variational quantum circuit."""
+    c = tsim.Circuit()
+    
+    # Layer 1: Rotations
+    c.append("R_Y", 0, arg=params[0])
+    c.append("R_Y", 1, arg=params[1])
+    
+    # Entangling layer
+    c.append("CNOT", [0, 1])
+    
+    # Layer 2: More rotations
+    c.append("R_Y", 0, arg=params[2])
+    c.append("R_Y", 1, arg=params[3])
+    
+    # Measurement
+    c.append("M", [0, 1])
+    
+    return c
+
+# Create circuit with specific parameters
+params = [0.5, 0.25, 0.75, 1.0]
+circuit = create_ansatz(params)
+
+sampler = circuit.compile_sampler()
+samples = sampler.sample(shots=1000)
+print(samples)
+```
+
+### Arbitrary Single-Qubit Rotation
+
+```python
+import tsim
+import numpy as np
+
+# Create arbitrary single-qubit gate using U3
+theta = 0.3  # θ = 0.3π
+phi = 0.7    # φ = 0.7π
+lambda_ = 0.2  # λ = 0.2π
+
+c = tsim.Circuit()
+c.append("U3", 0, arg=[theta, phi, lambda_])
+c.append("M", 0)
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=1000)
+```
+
+### Rotation Equivalences
+
+```python
+import tsim
+
+# These pairs of circuits are equivalent (up to global phase):
+
+# R_Z(0.5) is equivalent to S gate
+c1 = tsim.Circuit("R_Z(0.5) 0")
+c2 = tsim.Circuit("S 0")
+
+# R_Z(0.25) is equivalent to T gate  
+c3 = tsim.Circuit("R_Z(0.25) 0")
+c4 = tsim.Circuit("T 0")
+
+# R_X(0.5) is equivalent to SQRT_X gate
+c5 = tsim.Circuit("R_X(0.5) 0")
+c6 = tsim.Circuit("SQRT_X 0")
+
+# R_Z(1.0) is equivalent to Z gate (up to global phase)
+c7 = tsim.Circuit("R_Z(1.0) 0")
+c8 = tsim.Circuit("Z 0")
+```
+
+## Common Angles
+
+Here are some commonly used rotation angles and their equivalents:
+
+| Angle | Multiple of π | Common Name | Equivalent Gate |
+|-------|---------------|-------------|----------------|
+| π/8 | 0.125 | - | - |
+| π/4 | 0.25 | Quarter turn | T (for R_Z) |
+| π/2 | 0.5 | Half turn | S (for R_Z), SQRT_X (for R_X) |
+| 3π/4 | 0.75 | - | - |
+| π | 1.0 | Full flip | Z (for R_Z), X (for R_X), Y (for R_Y) |
+| 2π | 2.0 | Full rotation | Identity (up to global phase) |
+
+## Performance Considerations
+
+- Rotation gates with arbitrary angles increase circuit complexity
+- ZX-calculus simplification can sometimes reduce rotation gate count
+- Multiple consecutive rotations on the same axis can be combined:
+  - `R_Z(α) · R_Z(β) = R_Z(α + β)`
+- GPU acceleration helps with tensor operations involving rotation gates
+
+<Note>
+When possible, use standard gates (S, T, SQRT_X, etc.) instead of rotation gates with equivalent angles, as they may be recognized and optimized more efficiently.
+</Note>
+
+## See Also
+
+- [Non-Clifford Gates](/api/gates/non-clifford-gates) - For T and T_DAG gates
+- [Clifford Gates](/api/gates/clifford-gates) - For S, SQRT_X, and other Clifford gates

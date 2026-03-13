@@ -1,0 +1,555 @@
+---
+title: 'Circuit'
+description: 'Quantum circuit wrapper around stim.Circuit with non-Clifford gate support'
+---
+
+The `Circuit` class provides a thin wrapper around `stim.Circuit` that adds support for non-Clifford gates like T gates and parametric rotations.
+
+## Constructor
+
+```python
+Circuit(stim_program_text: str = "")
+```
+
+Initialize a circuit from stim program text.
+
+<ParamField path="stim_program_text" type="str" default="">
+  Stim program text to parse. If empty, creates an empty circuit. Supports shorthand syntax for common gates.
+</ParamField>
+
+### Example
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    H 0
+    T 0
+    CNOT 0 1
+    M 0 1
+''')
+```
+
+## Class Methods
+
+### from_stim_program
+
+```python
+@classmethod
+from_stim_program(cls, stim_circuit: stim.Circuit) -> Circuit
+```
+
+Create a Circuit from a `stim.Circuit` object.
+
+<ParamField path="stim_circuit" type="stim.Circuit" required>
+  The stim circuit to wrap.
+</ParamField>
+
+**Returns:** A new Circuit instance.
+
+### from_file
+
+```python
+@classmethod
+from_file(cls, filename: str) -> Circuit
+```
+
+Create a Circuit from a file containing stim program text.
+
+<ParamField path="filename" type="str" required>
+  The filename to read the circuit from.
+</ParamField>
+
+**Returns:** A new Circuit instance.
+
+### Example
+
+```python
+circuit = tsim.Circuit.from_file("my_circuit.stim")
+```
+
+## Methods
+
+### append
+
+```python
+append(
+    name: str | stim.CircuitInstruction | stim.CircuitRepeatBlock | stim.Circuit,
+    targets: int | stim.GateTarget | stim.PauliString | Iterable[...] = (),
+    arg: float | Iterable[float] | None = None,
+    *,
+    tag: str = ""
+) -> None
+```
+
+Append an operation into the circuit.
+
+<ParamField path="name" type="str | stim.CircuitInstruction | stim.CircuitRepeatBlock | stim.Circuit" required>
+  The name of the operation's gate (e.g. "H" or "M" or "CNOT"), or a stim circuit object to append.
+</ParamField>
+
+<ParamField path="targets" type="int | stim.GateTarget | stim.PauliString | Iterable" default="()">
+  The objects operated on by the gate. Can be a single target or an iterable of targets. Each target can be:
+  - An `int`: The index of a targeted qubit
+  - A `stim.GateTarget`: Various gate targets from stim methods
+  - A `stim.PauliString`: Automatically expanded into a product of pauli targets
+</ParamField>
+
+<ParamField path="arg" type="float | Iterable[float] | None" default="None">
+  The "parens arguments" for the gate, such as the probability for a noise operation. Different gates take different arguments (e.g., X_ERROR takes a probability, OBSERVABLE_INCLUDE takes an observable index).
+</ParamField>
+
+<ParamField path="tag" type="str" default="">
+  A customizable string attached to the instruction.
+</ParamField>
+
+<Note>
+  Special handling for non-Clifford gates:
+  - `T` and `T_DAG` are converted to `S`/`S_DAG` with appropriate tags
+  - `R_X`, `R_Y`, `R_Z` rotations require an angle argument (in units of π)
+  - `U3` gates require three rotation angles: theta, phi, lambda (all in units of π)
+</Note>
+
+### Example
+
+```python
+import tsim
+
+circuit = tsim.Circuit()
+circuit.append("H", 0)
+circuit.append("T", 0)
+circuit.append("CNOT", [0, 1])
+circuit.append("R_Z", 0, arg=0.25)  # π/4 rotation
+circuit.append("U3", 0, arg=[0.5, 0.25, 0.125])  # theta, phi, lambda
+```
+
+### append_from_stim_program_text
+
+```python
+append_from_stim_program_text(stim_program_text: str) -> None
+```
+
+Append operations described by a STIM format program into the circuit. Supports the same shorthand syntax as the constructor.
+
+<ParamField path="stim_program_text" type="str" required>
+  Stim program text to parse and append.
+</ParamField>
+
+### compile_sampler
+
+```python
+compile_sampler(*, seed: int | None = None) -> CompiledMeasurementSampler
+```
+
+Compile circuit into a measurement sampler.
+
+<ParamField path="seed" type="int | None" default="None">
+  Random seed for the sampler. If None, a random seed will be generated.
+</ParamField>
+
+**Returns:** A `CompiledMeasurementSampler` that can be used to sample measurements.
+
+### Example
+
+```python
+sampler = circuit.compile_sampler(seed=42)
+samples = sampler.sample(shots=1000)
+```
+
+### compile_detector_sampler
+
+```python
+compile_detector_sampler(*, seed: int | None = None) -> CompiledDetectorSampler
+```
+
+Compile circuit into a detector sampler.
+
+<ParamField path="seed" type="int | None" default="None">
+  Random seed for the sampler. If None, a random seed will be generated.
+</ParamField>
+
+**Returns:** A `CompiledDetectorSampler` that can be used to sample detectors and observables.
+
+### Example
+
+```python
+sampler = circuit.compile_detector_sampler(seed=42)
+det_samples = sampler.sample(shots=1000)
+```
+
+### compile_m2d_converter
+
+```python
+compile_m2d_converter(
+    *,
+    skip_reference_sample: bool = False
+) -> stim.CompiledMeasurementsToDetectionEventsConverter
+```
+
+Create a measurement-to-detection-event converter for the circuit.
+
+The converter can efficiently compute detection events and observable flips from raw measurement data using a noiseless reference sample as a baseline.
+
+<ParamField path="skip_reference_sample" type="bool" default="False">
+  When set to True, the reference sample used by the converter is initialized to all-zeroes instead of being collected from the circuit. Only use if the all-zeroes sample is a possible result under noiseless execution.
+</ParamField>
+
+**Returns:** An initialized `stim.CompiledMeasurementsToDetectionEventsConverter`.
+
+<Warning>
+  The behavior of gauge detectors (detectors that are not deterministic under noiseless execution) can vary depending on the reference sample.
+</Warning>
+
+### copy
+
+```python
+copy() -> Circuit
+```
+
+Create a copy of this circuit.
+
+**Returns:** A new Circuit instance with the same contents.
+
+### flattened
+
+```python
+flattened() -> Circuit
+```
+
+Return a copy of the circuit with all repeat blocks expanded.
+
+**Returns:** A new Circuit with all loops unrolled.
+
+### without_noise
+
+```python
+without_noise() -> Circuit
+```
+
+Return a copy of the circuit with all noise removed.
+
+**Returns:** A new Circuit with noise operations removed.
+
+### without_annotations
+
+```python
+without_annotations() -> Circuit
+```
+
+Return a copy of the circuit with all detector and observable annotations removed.
+
+**Returns:** A new Circuit without DETECTOR and OBSERVABLE_INCLUDE instructions.
+
+### inverse
+
+```python
+inverse() -> Circuit
+```
+
+Return the inverse of the circuit.
+
+**Returns:** A new Circuit that performs the inverse operations in reverse order.
+
+<Note>
+  Non-Clifford rotations stored in tags have their parameters automatically negated. For U3 gates, parameters are also reordered according to the inverse formula: U3(θ, φ, λ)⁻¹ = U3(-θ, -λ, -φ).
+</Note>
+
+### approx_equals
+
+```python
+approx_equals(
+    other: object,
+    *,
+    atol: float
+) -> bool
+```
+
+Check if a circuit is approximately equal to another circuit.
+
+Two circuits are approximately equal if they are equal up to slight perturbations of instruction arguments such as probabilities. All other details must be exactly the same.
+
+<ParamField path="other" type="object" required>
+  The circuit, or other object, to compare to this one.
+</ParamField>
+
+<ParamField path="atol" type="float" required>
+  The absolute error tolerance. The maximum amount each probability may have been perturbed by.
+</ParamField>
+
+**Returns:** True if the given object is approximately equal to this circuit, otherwise False.
+
+### detector_error_model
+
+```python
+detector_error_model(
+    *,
+    decompose_errors: bool = False,
+    flatten_loops: bool = False,
+    allow_gauge_detectors: bool = False,
+    approximate_disjoint_errors: bool = False,
+    ignore_decomposition_failures: bool = False,
+    block_decomposition_from_introducing_remnant_edges: bool = False
+) -> stim.DetectorErrorModel
+```
+
+Return a `stim.DetectorErrorModel` describing the error processes in the circuit.
+
+<ParamField path="decompose_errors" type="bool" default="False">
+  When True, attempts to decompose composite error mechanisms into simpler errors. Not supported by tsim - will raise an error if set to True.
+</ParamField>
+
+<ParamField path="flatten_loops" type="bool" default="False">
+  When True, the output will not contain any repeat blocks. When False, the error analysis watches for loops reaching a periodic steady state.
+</ParamField>
+
+<ParamField path="allow_gauge_detectors" type="bool" default="False">
+  When False, verifies that detectors are deterministic under noiseless execution.
+</ParamField>
+
+<ParamField path="approximate_disjoint_errors" type="bool | float" default="False">
+  When True, composite error mechanisms with disjoint components are approximated as independent. Can also be a probability threshold.
+</ParamField>
+
+<ParamField path="ignore_decomposition_failures" type="bool" default="False">
+  When True, circuit errors that fail to decompose are inserted into the output instead of causing an abort.
+</ParamField>
+
+<ParamField path="block_decomposition_from_introducing_remnant_edges" type="bool" default="False">
+  Requires that both components be present elsewhere to allow decomposition.
+</ParamField>
+
+**Returns:** A `stim.DetectorErrorModel` object.
+
+<Note>
+  Unlike stim's detector_error_model method, this allows non-deterministic observables when `allow_gauge_detectors` is True.
+</Note>
+
+### diagram
+
+```python
+diagram(
+    type: Literal["pyzx", "pyzx-dets", "pyzx-meas", "timeline-svg", "timeslice-svg"] = "timeline-svg",
+    tick: int | range | None = None,
+    filter_coords: Iterable[Iterable[float] | stim.DemTarget] = ((),),
+    rows: int | None = None,
+    height: float | None = None,
+    width: float | None = None,
+    **kwargs: Any
+) -> Any
+```
+
+Return a diagram of the circuit from a variety of options.
+
+<ParamField path="type" type="str" default="timeline-svg">
+  The type of diagram. Available types:
+  - `"pyzx"`: A pyzx SVG of the ZX diagram of the circuit
+  - `"pyzx-dets"`: A pyzx SVG of the ZX diagram used to compute detector/observable probabilities
+  - `"pyzx-meas"`: A pyzx SVG of the ZX diagram used to compute measurement probabilities
+  - `"timeline-svg"`: An SVG of operations over time with measurement record indices and detector information
+  - `"timeslice-svg"`: An SVG of operations between two TICK instructions laid out in 2D
+</ParamField>
+
+<ParamField path="tick" type="int | range | None" default="None">
+  Required for timeslice diagrams. Specifies which TICK instruction or range of TICK instructions to slice at. The first TICK is tick=1, and tick=0 refers to the circuit start.
+</ParamField>
+
+<ParamField path="filter_coords" type="Iterable" default="((),)">
+  A list of things to include in the diagram. For detslice diagrams, can be coordinate prefixes, stim.DemTarget objects, or strings like "D5" or "L0".
+</ParamField>
+
+<ParamField path="rows" type="int | None" default="None">
+  Controls how many rows of pieces there will be in multi-piece diagrams. If not specified, a roughly square layout is chosen.
+</ParamField>
+
+<ParamField path="height" type="float | None" default="None">
+  Optional height for the rendered diagram.
+</ParamField>
+
+<ParamField path="width" type="float | None" default="None">
+  Optional width for the rendered diagram.
+</ParamField>
+
+**Returns:** An object whose `__str__` method returns the diagram. May also define methods like `_repr_html_` for specialized viewers in Jupyter notebooks.
+
+### Example
+
+```python
+# Generate a timeline SVG
+diagram = circuit.diagram(type="timeline-svg")
+with open("circuit.svg", "w") as f:
+    f.write(str(diagram))
+
+# Generate a ZX diagram
+zx_diagram = circuit.diagram(type="pyzx")
+```
+
+### pop
+
+```python
+pop(index: int = -1) -> stim.CircuitInstruction | stim.CircuitRepeatBlock
+```
+
+Pops an operation from the circuit at the given index.
+
+<ParamField path="index" type="int" default="-1">
+  The index to pop from. Defaults to -1 (end of circuit).
+</ParamField>
+
+**Returns:** The popped instruction or repeat block.
+
+**Raises:** `IndexError` if the index is outside the bounds of the circuit.
+
+### to_tensor
+
+```python
+to_tensor() -> Any
+```
+
+Convert circuit to tensor representation using the ZX-calculus.
+
+**Returns:** A tensor representation of the circuit.
+
+### to_matrix
+
+```python
+to_matrix() -> Any
+```
+
+Convert circuit to matrix representation using the ZX-calculus.
+
+**Returns:** A matrix representation of the circuit.
+
+### tcount
+
+```python
+tcount() -> int
+```
+
+Count the number of T gates in the circuit.
+
+**Returns:** The number of T gates.
+
+### get_graph
+
+```python
+get_graph() -> BaseGraph
+```
+
+Construct the ZX graph representing the circuit.
+
+**Returns:** A pyzx BaseGraph object.
+
+### get_sampling_graph
+
+```python
+get_sampling_graph(sample_detectors: bool = False) -> BaseGraph
+```
+
+Get a ZX graph that can be used to compute probabilities.
+
+The graph is constructed by:
+1. Doubling the ZX-diagram by composing it with its adjoint
+2. Connecting all rec[i] vertices to their corresponding adjoint vertices
+3. Adding appropriate outputs based on the sample_detectors parameter
+
+<ParamField path="sample_detectors" type="bool" default="False">
+  If True, sample detectors and observables instead of measurements.
+</ParamField>
+
+**Returns:** A ZX graph for sampling.
+
+### cast_to_stim
+
+```python
+cast_to_stim() -> stim.Circuit
+```
+
+Return self with type cast to `stim.Circuit`. Useful for passing the circuit to functions that expect a stim.Circuit.
+
+**Returns:** The circuit cast to stim.Circuit type.
+
+## Properties
+
+### num_qubits
+
+```python
+@property
+num_qubits -> int
+```
+
+Counts the number of qubits used when simulating the circuit. This is always one more than the largest qubit index used.
+
+### num_measurements
+
+```python
+@property
+num_measurements -> int
+```
+
+Counts the number of bits produced when sampling the circuit's measurements.
+
+### num_detectors
+
+```python
+@property
+num_detectors -> int
+```
+
+Counts the number of bits produced when sampling the circuit's detectors.
+
+### num_observables
+
+```python
+@property
+num_observables -> int
+```
+
+Counts the number of bits produced when sampling the circuit's logical observables. This is one more than the largest observable index given to OBSERVABLE_INCLUDE.
+
+### num_ticks
+
+```python
+@property
+num_ticks -> int
+```
+
+Counts the number of TICK instructions executed when running the circuit. TICKs in loops are counted once per iteration.
+
+### stim_circuit
+
+```python
+@property
+stim_circuit -> stim.Circuit
+```
+
+Return a copy of the underlying stim circuit.
+
+## Operators
+
+The Circuit class supports several operators for convenient manipulation:
+
+- **Indexing**: `circuit[i]` returns the instruction at index i, `circuit[i:j]` returns a slice as a new Circuit
+- **Length**: `len(circuit)` returns the number of instructions
+- **Addition**: `circuit1 + circuit2` concatenates circuits
+- **In-place addition**: `circuit1 += circuit2` appends circuit2 to circuit1
+- **Multiplication**: `circuit * n` repeats the circuit n times
+- **Equality**: `circuit1 == circuit2` checks exact equality
+
+### Example
+
+```python
+import tsim
+
+c1 = tsim.Circuit("H 0\nCNOT 0 1")
+c2 = tsim.Circuit("M 0 1")
+
+# Concatenate circuits
+c3 = c1 + c2
+
+# Repeat circuit
+c4 = c1 * 3
+
+# Get slice
+first_op = c3[0]
+subcircuit = c3[0:2]
+```

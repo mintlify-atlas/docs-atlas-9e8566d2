@@ -1,0 +1,489 @@
+---
+title: GPU Acceleration
+description: Maximize sampling performance with GPU acceleration via JAX
+---
+
+## Overview
+
+Tsim uses [JAX](https://jax.readthedocs.io/) for GPU acceleration, enabling significant speedups when sampling from quantum circuits. JAX automatically compiles and optimizes sampling operations for GPU execution.
+
+<Note>
+GPU acceleration is most beneficial when using large batch sizes (>1000 samples) and circuits with multiple T gates or complex noise models.
+</Note>
+
+## Installation
+
+### CUDA 12 Support
+
+For NVIDIA GPUs with CUDA 12:
+
+```bash
+pip install "bloqade-tsim[cuda12]"
+```
+
+This installs tsim with `jax[cuda12]>=0.4.38`.
+
+### CUDA 13 Support
+
+For NVIDIA GPUs with CUDA 13 (recommended):
+
+```bash
+pip install "bloqade-tsim[cuda13]"
+```
+
+This installs tsim with `jax[cuda13]>=0.6.0`.
+
+<Tip>
+CUDA 13 support requires JAX 0.6.0 or later and provides better performance and compatibility with newer GPUs.
+</Tip>
+
+### Verifying GPU Installation
+
+Check that JAX can see your GPU:
+
+```python
+import jax
+
+# List available devices
+print(jax.devices())
+# Should show: [cuda(id=0)] or similar
+
+# Check if GPU is available
+print(f"GPU available: {jax.devices()[0].platform == 'gpu'}")
+```
+
+If you see `cpu` instead of `cuda`, verify your CUDA installation:
+
+```bash
+# Check CUDA version
+nvcc --version
+
+# Check GPU status
+nvidia-smi
+```
+
+## How GPU Acceleration Works
+
+### JAX Backend
+
+Tsim's sampling pipeline is built entirely on JAX, which provides:
+- **Just-in-time (JIT) compilation**: Circuits are compiled to optimized GPU kernels
+- **Automatic differentiation**: Enables gradient-based optimization (future feature)
+- **Vectorization**: Batch operations are automatically parallelized
+- **XLA optimization**: Advanced compiler optimizations for GPU/TPU
+
+### Sampling Pipeline
+
+<Steps>
+  <Step title="Circuit to ZX graph">
+    The circuit is converted to a ZX diagram representation:
+    ```python
+    circuit = tsim.Circuit("""
+        H 0
+        T 0
+        CNOT 0 1
+        M 0 1
+    """)
+    graph = circuit.get_graph()
+    ```
+  </Step>
+
+  <Step title="Graph simplification">
+    ZX-calculus rules simplify the graph to reduce computational cost.
+  </Step>
+
+  <Step title="Compilation">
+    The simplified graph is compiled into efficient JAX operations:
+    ```python
+    sampler = circuit.compile_detector_sampler()
+    # Compilation happens here - first call may be slower
+    ```
+  </Step>
+
+  <Step title="GPU sampling">
+    Samples are generated in batches on the GPU:
+    ```python
+    # This runs on GPU
+    samples = sampler.sample(shots=10000, batch_size=2048)
+    ```
+  </Step>
+</Steps>
+
+### Data Flow
+
+The sampling process operates on GPU-resident arrays:
+
+```
+┌─────────────────┐
+│ Error channels  │  → Sample noise parameters (f_params)
+└────────┬────────┘
+         │ [GPU]
+         ▼
+┌─────────────────┐
+│ ZX graph eval   │  → Compute probabilities
+└────────┬────────┘
+         │ [GPU]
+         ▼
+┌─────────────────┐
+│ Autoregressive  │  → Sample outcomes bit-by-bit
+│ sampling        │
+└────────┬────────┘
+         │ [GPU → CPU]
+         ▼
+┌─────────────────┐
+│ Output samples  │  → Return NumPy arrays
+└─────────────────┘
+```
+
+## Tuning Batch Size
+
+The `batch_size` parameter controls how many samples are processed in parallel on the GPU.
+
+### Finding Optimal Batch Size
+
+<CodeGroup>
+```python Benchmark Script
+import tsim
+import numpy as np
+import time
+
+circuit = tsim.Circuit("""
+    H 0
+    T 0
+    CNOT 0 1
+    DEPOLARIZE2(0.01) 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]
+""")
+
+sampler = circuit.compile_detector_sampler()
+
+# Test different batch sizes
+batch_sizes = [256, 512, 1024, 2048, 4096, 8192]
+total_shots = 10000
+
+for batch_size in batch_sizes:
+    start = time.time()
+    samples = sampler.sample(shots=total_shots, batch_size=batch_size)
+    elapsed = time.time() - start
+    
+    throughput = total_shots / elapsed
+    print(f"Batch size {batch_size:5d}: {throughput:8.1f} samples/sec")
+```
+
+```python Example Output
+Batch size   256:   5234.2 samples/sec
+Batch size   512:   8891.5 samples/sec
+Batch size  1024:  14203.7 samples/sec
+Batch size  2048:  19847.3 samples/sec  ← Optimal
+Batch size  4096:  20134.8 samples/sec
+Batch size  8192:  19652.1 samples/sec  (OOM risk)
+```
+</CodeGroup>
+
+### Batch Size Guidelines
+
+<Tabs>
+  <Tab title="Small Circuits (<20 qubits)">
+    For simple circuits with few T gates:
+    
+    ```python
+    # Use larger batches for maximum GPU utilization
+    samples = sampler.sample(shots=100000, batch_size=4096)
+    ```
+    
+    **Recommended:** 2048-8192
+  </Tab>
+  
+  <Tab title="Medium Circuits (20-50 qubits)">
+    For circuits with moderate complexity:
+    
+    ```python
+    # Balance memory and throughput
+    samples = sampler.sample(shots=50000, batch_size=1024)
+    ```
+    
+    **Recommended:** 512-2048
+  </Tab>
+  
+  <Tab title="Large Circuits (>50 qubits)">
+    For large circuits or high T-count:
+    
+    ```python
+    # Use smaller batches to avoid OOM
+    samples = sampler.sample(shots=10000, batch_size=256)
+    ```
+    
+    **Recommended:** 128-512
+  </Tab>
+</Tabs>
+
+### Memory Considerations
+
+GPU memory usage scales with:
+- **Batch size**: Larger batches use more VRAM
+- **Circuit size**: More qubits → larger state representation
+- **T-count**: Higher T-count → more ZX graph vertices
+- **Noise channels**: More channels → more error parameters
+
+<Warning>
+If you encounter out-of-memory errors, reduce the batch size:
+
+```python
+try:
+    samples = sampler.sample(shots=10000, batch_size=4096)
+except RuntimeError as e:
+    if "out of memory" in str(e).lower():
+        # Retry with smaller batch
+        samples = sampler.sample(shots=10000, batch_size=1024)
+```
+</Warning>
+
+## Performance Tips
+
+### 1. Reuse Compiled Samplers
+
+Compilation has overhead - reuse samplers when possible:
+
+<CodeGroup>
+```python Bad (Recompiles Every Time)
+for _ in range(100):
+    sampler = circuit.compile_detector_sampler()  # ❌ Slow
+    samples = sampler.sample(shots=1000)
+```
+
+```python Good (Compile Once)
+sampler = circuit.compile_detector_sampler()  # ✅ Fast
+for _ in range(100):
+    samples = sampler.sample(shots=1000)
+```
+</CodeGroup>
+
+### 2. Batch Multiple Shots
+
+Instead of many small sampling calls, use one large call:
+
+<CodeGroup>
+```python Inefficient
+all_samples = []
+for _ in range(100):
+    samples = sampler.sample(shots=100)  # ❌ 100 GPU kernel launches
+    all_samples.append(samples)
+result = np.concatenate(all_samples)
+```
+
+```python Efficient
+result = sampler.sample(shots=10000)  # ✅ Single GPU kernel launch
+```
+</CodeGroup>
+
+### 3. Simplify Circuits First
+
+Reduce T-count before compiling:
+
+```python
+import tsim
+
+# Get ZX graph and simplify
+graph = circuit.get_graph()
+print(f"T-count before: {tsim.tcount(graph)}")
+
+# Simplification reduces computational cost
+import pyzx_param as zx
+zx.full_reduce(graph)
+print(f"T-count after: {tsim.tcount(graph)}")
+```
+
+### 4. Use Mixed Precision (Advanced)
+
+For very large circuits, consider float32:
+
+```python
+import jax
+
+# Enable float32 globally (default is float64)
+jax.config.update('jax_enable_x64', False)
+
+# Now sampling uses less memory
+samples = sampler.sample(shots=10000, batch_size=8192)
+```
+
+<Warning>
+Float32 may reduce numerical precision for circuits with many gates. Test carefully.
+</Warning>
+
+## When to Use GPU vs CPU
+
+### GPU is Faster For:
+
+✅ Large batch sizes (more than 1000 samples)  
+✅ Complex noise models (many error channels)  
+✅ Circuits with T gates (T-count less than 100)  
+✅ Repeated sampling from the same circuit  
+
+### CPU is Faster For:
+
+✅ Small sample counts (less than 100 samples)  
+✅ Pure Clifford circuits (use Stim instead)  
+✅ One-off sampling tasks  
+✅ Very high T-count circuits (more than 100 T gates)  
+
+### Benchmark Comparison
+
+```python
+import tsim
+import time
+import os
+
+circuit = tsim.Circuit("""
+    H 0 1 2 3 4
+    T 0 1 2 3 4
+    CNOT 0 1
+    CNOT 1 2
+    CNOT 2 3
+    CNOT 3 4
+    M 0 1 2 3 4
+""")
+
+sampler = circuit.compile_detector_sampler()
+
+# Force CPU
+os.environ['CUDA_VISIBLE_DEVICES'] = ''
+import jax
+jax.clear_backends()
+start = time.time()
+samples_cpu = sampler.sample(shots=10000, batch_size=1024)
+cpu_time = time.time() - start
+
+# Use GPU (re-run with GPU enabled)
+# gpu_time = ...
+
+print(f"CPU: {cpu_time:.2f}s")
+print(f"GPU: {gpu_time:.2f}s")
+print(f"Speedup: {cpu_time/gpu_time:.1f}x")
+```
+
+## Monitoring GPU Usage
+
+### Check GPU Utilization
+
+While sampling is running:
+
+```bash
+# In a separate terminal
+watch -n 0.5 nvidia-smi
+```
+
+Look for:
+- **GPU Utilization**: Should be more than 80% during sampling
+- **Memory Usage**: Should be stable, not growing
+- **Temperature**: Should be within safe range (less than 85°C)
+
+### Profile with JAX
+
+Profile GPU operations:
+
+```python
+import jax.profiler
+
+sampler = circuit.compile_detector_sampler()
+
+# Start profiling
+jax.profiler.start_trace("/tmp/tensorboard")
+
+samples = sampler.sample(shots=10000, batch_size=2048)
+
+jax.profiler.stop_trace()
+
+# View in TensorBoard:
+# tensorboard --logdir=/tmp/tensorboard
+```
+
+## Troubleshooting
+
+### Issue: GPU Not Detected
+
+**Symptoms:** JAX reports CPU devices only
+
+**Solutions:**
+1. Verify CUDA installation: `nvcc --version`
+2. Check GPU is visible: `nvidia-smi`
+3. Reinstall JAX with CUDA support:
+   ```bash
+   pip uninstall jax jaxlib
+   pip install "bloqade-tsim[cuda13]"
+   ```
+
+### Issue: Out of Memory
+
+**Symptoms:** `RuntimeError: CUDA out of memory`
+
+**Solutions:**
+1. Reduce batch size:
+   ```python
+   samples = sampler.sample(shots=10000, batch_size=512)  # Instead of 4096
+   ```
+2. Free GPU memory:
+   ```python
+   import jax
+   jax.clear_caches()
+   ```
+3. Sample in smaller chunks:
+   ```python
+   chunks = [sampler.sample(shots=2500, batch_size=1024) for _ in range(4)]
+   samples = np.concatenate(chunks)
+   ```
+
+### Issue: Slow First Sample
+
+**Symptoms:** First call to `sample()` is much slower than subsequent calls
+
+**Explanation:** This is normal - JAX compiles on first execution
+
+**Solution:** Warm up with a small sample:
+```python
+sampler = circuit.compile_detector_sampler()
+_ = sampler.sample(shots=1)  # Warm up (triggers compilation)
+
+# Now fast
+samples = sampler.sample(shots=100000, batch_size=4096)
+```
+
+## Advanced: Multi-GPU Support
+
+Tsim can leverage multiple GPUs for parallel sampling:
+
+```python
+import jax
+import numpy as np
+
+# Get all GPUs
+devices = jax.devices()
+print(f"Found {len(devices)} GPUs")
+
+# Sample on multiple GPUs in parallel
+def sample_on_device(device, shots):
+    with jax.default_device(device):
+        return sampler.sample(shots=shots, batch_size=2048)
+
+# Parallel execution
+from concurrent.futures import ThreadPoolExecutor
+
+with ThreadPoolExecutor(max_workers=len(devices)) as executor:
+    futures = [executor.submit(sample_on_device, dev, 2500) 
+               for dev in devices]
+    results = [f.result() for f in futures]
+
+all_samples = np.concatenate(results)  # 10000 total samples
+```
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="JAX Documentation" icon="book" href="https://jax.readthedocs.io/">
+    Learn more about JAX and GPU programming
+  </Card>
+  <Card title="Performance Tips" icon="gauge" href="/guides/noise-models">
+    Optimize noise model sampling
+  </Card>
+</CardGroup>

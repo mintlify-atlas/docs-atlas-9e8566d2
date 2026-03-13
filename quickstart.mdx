@@ -1,80 +1,238 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart
+description: Get started with tsim by creating your first quantum circuit
 ---
 
-## Get started in three steps
+# Quickstart Guide
 
-Get your documentation site running locally and make your first customization.
+This guide will walk you through creating and sampling from quantum circuits using tsim.
 
-### Step 1: Set up your local environment
+## Your First Circuit
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+Let's create a simple Bell state circuit:
 
-### Step 2: Deploy your changes
+```python
+import tsim
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+# Create a circuit
+c = tsim.Circuit("""
+    H 0
+    CNOT 0 1
+    M 0 1
+""")
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+# Compile to a measurement sampler
+sampler = c.compile_sampler()
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+# Sample measurement outcomes
+samples = sampler.sample(shots=100)
+print(samples)
+```
 
-### Step 3: Go live
+This creates entangled qubits 0 and 1, then measures them. You'll see that the measurements are always correlated: both 0 or both 1.
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+## Adding Non-Clifford Gates
 
-## Next steps
+Unlike Stim, tsim supports non-Clifford gates like the T gate:
 
-Now that you have your docs running, explore these key features:
+```python
+import tsim
 
-<CardGroup cols={2}>
+c = tsim.Circuit("""
+    H 0
+    T 0          # Apply T gate (π/4 rotation)
+    H 0
+    CNOT 0 1
+    M 0 1
+""")
 
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=100)
+```
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+The T gate is a non-Clifford gate that applies a π/4 phase rotation. Tsim uses stabilizer rank decomposition to efficiently simulate circuits with a moderate number of T gates.
 </Note>
+
+## Working with Rotation Gates
+
+Tsim supports arbitrary rotation gates around the X, Y, and Z axes:
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    R_X(0.5) 0    # Rotate by π/2 around X
+    R_Y(0.25) 1   # Rotate by π/4 around Y
+    R_Z(1.0) 2    # Rotate by π around Z
+    M 0 1 2
+""")
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=100)
+```
+
+<Tip>
+Rotation angles are specified as multiples of π. So `R_X(0.5)` rotates by 0.5π = π/2.
+</Tip>
+
+## Adding Noise
+
+Tsim supports all of Stim's noise models:
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    CNOT 0 1
+    DEPOLARIZE2(0.01) 0 1      # Two-qubit depolarization
+    PAULI_CHANNEL_1(0.1, 0.1, 0.2) 0 1  # X, Y, Z error rates
+    M 0 1
+""")
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=100)
+```
+
+## Working with Detectors
+
+Detectors are used in quantum error correction to identify when errors have occurred:
+
+<Steps>
+  <Step title="Create a circuit with measurements">
+    ```python
+    import tsim
+    
+    c = tsim.Circuit("""
+        H 0
+        CNOT 0 1
+        M 0 1
+    """)
+    ```
+  </Step>
+  
+  <Step title="Add detector annotations">
+    Detectors reference measurement results using `rec[-i]` notation, where `rec[-1]` is the most recent measurement:
+    
+    ```python
+    c.append_from_stim_program_text("""
+        DETECTOR rec[-1] rec[-2]
+    """)
+    ```
+    
+    This detector checks if the two measurements are equal (both 0 or both 1).
+  </Step>
+  
+  <Step title="Compile and sample">
+    Use `compile_detector_sampler()` instead of `compile_sampler()`:
+    
+    ```python
+    detector_sampler = c.compile_detector_sampler()
+    samples = detector_sampler.sample(shots=100)
+    print(samples)
+    ```
+    
+    The output shows which detectors fired (returned True) for each shot.
+  </Step>
+</Steps>
+
+## Complete Example with Detectors
+
+Here's a complete example showing how to use detectors with non-Clifford gates:
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    R_X(0.5) 0
+    H 1
+    T 0                           # Non-Clifford T gate
+    PAULI_CHANNEL_1(0.1, 0.1, 0.2) 0 1
+    H 0
+    CNOT 0 1
+    DEPOLARIZE2(0.01) 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]      # Check if measurements agree
+""")
+
+detector_sampler = c.compile_detector_sampler()
+samples = detector_sampler.sample(shots=100)
+
+print(f"Detector fired {samples.sum()} times out of 100")
+```
+
+<Warning>
+**Important difference from Stim**: Tsim reports actual detector samples, not detector flips. A circuit like:
+
+```python
+c = tsim.Circuit("""
+    X 0
+    M 0
+    DETECTOR rec[-1]
+""")
+```
+
+will report `True` values in tsim (because the measurement outcome is 1), but `False` values in Stim (because Stim reports detection *flips* compared to a noiseless reference).
+</Warning>
+
+## Batch Size for GPU Performance
+
+When using a GPU, increase the batch size for better performance:
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    T 0
+    CNOT 0 1
+    M 0 1
+""")
+
+sampler = c.compile_sampler()
+
+# Use larger batch size for GPU
+samples = sampler.sample(shots=100000, batch_size=4096)
+```
+
+<Tip>
+Increase `batch_size` until your GPU VRAM is fully utilized for maximum performance. Start with 1024 and double until you see memory errors or diminishing returns.
+</Tip>
+
+## Building Circuits Programmatically
+
+You can also build circuits using the `append()` method:
+
+```python
+import tsim
+
+c = tsim.Circuit()
+c.append("H", 0)
+c.append("T", 0)
+c.append("CNOT", [0, 1])
+c.append("M", [0, 1])
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=100)
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="API Reference" icon="book" href="/api-reference">
+    Explore the complete API documentation
+  </Card>
+  
+  <Card title="Gate Reference" icon="shapes" href="/concepts/gates">
+    Learn about all supported gates and operations
+  </Card>
+  
+  <Card title="Tutorial" icon="graduation-cap" href="https://queracomputing.github.io/tsim/latest/demos/encoding_demo/">
+    Follow an in-depth tutorial on using tsim
+  </Card>
+  
+  <Card title="Examples" icon="code" href="/guides/migrating-from-stim">
+    Browse example circuits and use cases
+  </Card>
+</CardGroup>

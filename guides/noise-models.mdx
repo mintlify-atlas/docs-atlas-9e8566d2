@@ -1,0 +1,533 @@
+---
+title: Noise Models
+description: Model realistic quantum noise with Pauli channels and detector error models
+---
+
+## Overview
+
+Tsim supports comprehensive Pauli noise modeling through Stim-compatible noise instructions. Noise channels can be inserted into circuits to simulate realistic quantum hardware errors.
+
+<Note>
+All Stim noise instructions are supported, including single and two-qubit Pauli channels, depolarization, and correlated errors.
+</Note>
+
+## Pauli Noise Channels
+
+### Single-Qubit Channels
+
+#### X, Y, Z Errors
+
+Basic single-Pauli errors:
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    X_ERROR(0.01) 0      # 1% probability of X error
+    Y_ERROR(0.005) 0     # 0.5% probability of Y error  
+    Z_ERROR(0.01) 0      # 1% probability of Z error
+    M 0
+""")
+```
+
+#### Depolarization
+
+Uniform single-qubit noise:
+
+```python
+c = tsim.Circuit("""
+    H 0
+    DEPOLARIZE1(0.001) 0  # 0.1% depolarization
+    M 0
+""")
+```
+
+<Tip>
+`DEPOLARIZE1(p)` applies X, Y, or Z with equal probability p/3 each, with no error probability 1-p.
+</Tip>
+
+#### Pauli Channel (1-qubit)
+
+Arbitrary single-qubit Pauli noise:
+
+```python
+c = tsim.Circuit("""
+    H 0
+    # PAULI_CHANNEL_1(px, py, pz)
+    PAULI_CHANNEL_1(0.01, 0.02, 0.03) 0
+    M 0
+""")
+```
+
+The probabilities must sum to ≤1:
+- P(X) = 0.01
+- P(Y) = 0.02  
+- P(Z) = 0.03
+- P(I) = 0.94 (no error)
+
+### Two-Qubit Channels
+
+#### Depolarization
+
+Two-qubit depolarizing noise:
+
+```python
+c = tsim.Circuit("""
+    H 0
+    CNOT 0 1
+    DEPOLARIZE2(0.01) 0 1  # 1% two-qubit depolarization
+    M 0 1
+""")
+```
+
+<Note>
+`DEPOLARIZE2(p)` applies one of the 15 non-identity two-qubit Pauli operators (IX, IY, IZ, XI, XX, ..., ZZ) with probability p/15 each.
+</Note>
+
+#### Pauli Channel (2-qubit)
+
+Full control over two-qubit Pauli errors:
+
+```python
+c = tsim.Circuit("""
+    CNOT 0 1
+    # PAULI_CHANNEL_2(pix, piy, piz, pxi, pxx, ..., pzz)
+    PAULI_CHANNEL_2(
+        0.01, 0.0, 0.0,   # IX, IY, IZ
+        0.0, 0.005, 0.0, 0.0,  # XI, XX, XY, XZ
+        0.0, 0.0, 0.0, 0.0,    # YI, YX, YY, YZ  
+        0.01, 0.0, 0.0, 0.02   # ZI, ZX, ZY, ZZ
+    ) 0 1
+    M 0 1
+""")
+```
+
+Order of probabilities: IX, IY, IZ, XI, XX, XY, XZ, YI, YX, YY, YZ, ZI, ZX, ZY, ZZ
+
+### Correlated Errors
+
+Model mutually exclusive error events:
+
+```python
+c = tsim.Circuit("""
+    H 0 1 2
+    CNOT 0 1
+    CNOT 1 2
+    
+    # First error occurs with 1% probability
+    CORRELATED_ERROR(0.01) X0 X1
+    
+    # If first didn't occur, second happens with 2% probability
+    ELSE_CORRELATED_ERROR(0.02) Y1 Y2
+    
+    M 0 1 2
+""")
+```
+
+<Warning>
+Correlated errors must be mutually exclusive - only one error in the chain can occur per shot.
+</Warning>
+
+## Building Realistic Noise Models
+
+### Gate-Level Noise
+
+Add noise after each gate:
+
+```python
+import tsim
+
+def noisy_circuit(p_1q=0.001, p_2q=0.01, p_meas=0.01):
+    c = tsim.Circuit()
+    
+    # Single-qubit gate with noise
+    c.append("H", 0)
+    c.append("DEPOLARIZE1", 0, p_1q)
+    
+    # Two-qubit gate with noise
+    c.append("CNOT", [0, 1])
+    c.append("DEPOLARIZE2", [0, 1], p_2q)
+    
+    # Measurement with noise
+    c.append("M", [0, 1])
+    c.append("X_ERROR", [0, 1], p_meas)  # Measurement error
+    
+    return c
+
+circuit = noisy_circuit()
+sampler = circuit.compile_detector_sampler()
+samples = sampler.sample(shots=10000)
+```
+
+### Asymmetric Noise
+
+Different error rates for different Pauli operators:
+
+```python
+# Z errors more likely than X (e.g., for superconducting qubits)
+c = tsim.Circuit("""
+    H 0
+    # More Z noise than X/Y
+    PAULI_CHANNEL_1(0.001, 0.001, 0.01) 0
+    M 0
+""")
+```
+
+### Idling Noise
+
+Model decoherence during idle periods:
+
+```python
+c = tsim.Circuit("""
+    H 0 1 2 3 4
+    TICK
+    
+    # Qubits 0, 1 have gates
+    CNOT 0 1
+    
+    # Qubits 2, 3, 4 idle and accumulate noise
+    DEPOLARIZE1(0.0005) 2 3 4
+    TICK
+    
+    CNOT 2 3
+    DEPOLARIZE1(0.0005) 0 1 4  # Now 0, 1, 4 idle
+    TICK
+    
+    M 0 1 2 3 4
+""")
+```
+
+### Spatially Correlated Noise
+
+Errors that affect multiple qubits:
+
+```python
+# Crosstalk between adjacent qubits
+c = tsim.Circuit("""
+    H 0 1 2
+    
+    # CNOT on 0-1 causes correlated error on 1-2
+    CNOT 0 1
+    CORRELATED_ERROR(0.005) Z1 Z2
+    
+    M 0 1 2
+""")
+```
+
+## Detector Error Models
+
+### Generating DEMs
+
+Convert circuit noise to a detector error model for decoding:
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    # Repetition code
+    R 0 1 2
+    TICK
+    
+    H 0 1 2
+    CNOT 0 1
+    CNOT 1 2
+    DEPOLARIZE2(0.01) 0 1
+    DEPOLARIZE2(0.01) 1 2
+    TICK
+    
+    M 0 1 2
+    DETECTOR rec[-1] rec[-2]
+    DETECTOR rec[-2] rec[-3]
+    OBSERVABLE_INCLUDE(0) rec[-1]
+""")
+
+# Generate detector error model
+dem = c.detector_error_model(
+    decompose_errors=False,
+    allow_gauge_detectors=True,
+    approximate_disjoint_errors=True
+)
+
+print(dem)
+```
+
+<Tip>
+Use `approximate_disjoint_errors=True` to handle disjoint error channels like `PAULI_CHANNEL_1`.
+</Tip>
+
+### DEM Options
+
+<Tabs>
+  <Tab title="Basic">
+    Standard DEM generation:
+    
+    ```python
+    dem = circuit.detector_error_model()
+    ```
+    
+    - Requires deterministic detectors
+    - No decomposition
+    - Exact probabilities
+  </Tab>
+  
+  <Tab title="With Gauge Detectors">
+    Allow non-deterministic detectors:
+    
+    ```python
+    dem = circuit.detector_error_model(
+        allow_gauge_detectors=True
+    )
+    ```
+    
+    - Accepts gauge freedom
+    - Required for some QEC codes
+  </Tab>
+  
+  <Tab title="Approximate">
+    Approximate disjoint errors:
+    
+    ```python
+    dem = circuit.detector_error_model(
+        approximate_disjoint_errors=True
+    )
+    ```
+    
+    - Treats disjoint errors as independent
+    - Good approximation for small probabilities
+  </Tab>
+  
+  <Tab title="Flattened">
+    Expand all REPEAT blocks:
+    
+    ```python
+    dem = circuit.detector_error_model(
+        flatten_loops=True
+    )
+    ```
+    
+    - No REPEAT blocks in output
+    - Larger but explicit
+  </Tab>
+</Tabs>
+
+### Using DEMs with PyMatching
+
+Decode errors using the DEM:
+
+```python
+import tsim
+import pymatching
+import numpy as np
+
+# Build noisy QEC circuit
+circuit = tsim.Circuit("""
+    # Surface code fragment
+    R 0 1 2 3
+    H 1 2
+    TICK
+    
+    CNOT 1 0
+    CNOT 2 0
+    CNOT 1 3  
+    CNOT 2 3
+    DEPOLARIZE2(0.01) 1 0
+    DEPOLARIZE2(0.01) 2 0
+    DEPOLARIZE2(0.01) 1 3
+    DEPOLARIZE2(0.01) 2 3
+    TICK
+    
+    M 1 2
+    DETECTOR rec[-1] rec[-2]
+    M 0 3
+    OBSERVABLE_INCLUDE(0) rec[-1] rec[-2]
+""")
+
+# Get DEM
+dem = circuit.detector_error_model(approximate_disjoint_errors=True)
+
+# Create decoder
+matcher = pymatching.Matching.from_detector_error_model(dem)
+
+# Sample and decode
+sampler = circuit.compile_detector_sampler()
+det_samples, obs_samples = sampler.sample(
+    shots=10000, 
+    separate_observables=True
+)
+
+# Decode
+predictions = matcher.decode_batch(det_samples)
+
+# Measure logical error rate
+errors = np.any(predictions != obs_samples, axis=1)
+logical_error_rate = np.mean(errors)
+print(f"Logical error rate: {logical_error_rate:.4f}")
+```
+
+## Noise Channel Implementation
+
+### Internal Representation
+
+Tsim represents noise channels as probability distributions:
+
+```python
+# From src/tsim/noise/channels.py
+
+# Single-qubit Pauli channel: [P(I), P(Z), P(X), P(Y)]
+pauli_1q = [0.94, 0.02, 0.02, 0.02]  # Depolarizing
+
+# Two-qubit channel: 16-element array for II, IZ, IX, IY, ZI, ..., YY
+pauli_2q = [...] # 16 probabilities
+```
+
+Channels are automatically:
+1. **Simplified** - Identical channels are merged
+2. **Absorbed** - Subset channels are combined
+3. **Optimized** - Null columns are removed
+
+### Channel Sampling
+
+The `ChannelSampler` uses geometric-skip sampling for efficiency:
+
+```python
+from tsim.noise.channels import ChannelSampler, error_probs
+import numpy as np
+
+# Define error channels
+channel_probs = [
+    error_probs(0.01),  # 1% X error on qubit 0
+    error_probs(0.02),  # 2% X error on qubit 1  
+]
+
+# Error basis transform (f = error_transform @ e)
+error_transform = np.array([
+    [1, 1],  # f0 = e0 XOR e1
+])
+
+sampler = ChannelSampler(channel_probs, error_transform, seed=42)
+
+# Sample 1000 error configurations  
+f_samples = sampler.sample(num_samples=1000)
+print(f_samples.shape)  # (1000, 1)
+```
+
+<Note>
+Geometric-skip sampling is optimized for low-noise regimes where errors are rare.
+</Note>
+
+## Example: Complete Noise Model
+
+Putting it all together:
+
+```python
+import tsim
+import numpy as np
+
+class NoisyHardware:
+    """Model a noisy quantum processor."""
+    
+    def __init__(self, p_1q=0.001, p_2q=0.01, p_meas=0.01, p_idle=0.0005):
+        self.p_1q = p_1q      # Single-qubit gate error
+        self.p_2q = p_2q      # Two-qubit gate error  
+        self.p_meas = p_meas  # Measurement error
+        self.p_idle = p_idle  # Idle/decoherence
+    
+    def h(self, circuit, q):
+        """Noisy Hadamard."""
+        circuit.append("H", q)
+        circuit.append("DEPOLARIZE1", q, self.p_1q)
+    
+    def cnot(self, circuit, control, target):
+        """Noisy CNOT."""
+        circuit.append("CNOT", [control, target])
+        circuit.append("DEPOLARIZE2", [control, target], self.p_2q)
+    
+    def measure(self, circuit, qubits):
+        """Noisy measurement."""
+        circuit.append("M", qubits)
+        # Model as bit-flip after measurement
+        circuit.append("X_ERROR", qubits, self.p_meas)
+    
+    def idle(self, circuit, qubits):
+        """Idle decoherence."""
+        circuit.append("DEPOLARIZE1", qubits, self.p_idle)
+
+# Use the model
+hw = NoisyHardware(p_1q=0.001, p_2q=0.01)
+
+c = tsim.Circuit()
+c.append("R", [0, 1, 2])
+
+hw.h(c, 0)
+hw.h(c, 1)  
+hw.idle(c, 2)  # Qubit 2 idles
+
+c.append("TICK")
+
+hw.cnot(c, 0, 1)
+hw.idle(c, 2)
+
+c.append("TICK") 
+
+hw.cnot(c, 1, 2)
+hw.idle(c, 0)
+
+c.append("TICK")
+
+hw.measure(c, [0, 1, 2])
+
+c.append("DETECTOR", [c.target_rec(-1), c.target_rec(-2)])
+c.append("OBSERVABLE_INCLUDE", [c.target_rec(-1)], 0)
+
+# Sample from noisy circuit
+sampler = c.compile_detector_sampler()
+samples = sampler.sample(shots=10000, batch_size=1024)
+
+detector_error_rate = np.mean(samples[:, 0])
+print(f"Detector error rate: {detector_error_rate:.4f}")
+```
+
+## Advanced: Custom Noise Channels
+
+For custom noise beyond Pauli channels, use circuit-level modeling:
+
+```python
+# Model amplitude damping via Pauli approximation
+def amplitude_damping(circuit, q, gamma):
+    """Approximate amplitude damping channel.
+    
+    Maps |1⟩ → |0⟩ with probability gamma.
+    Approximated as Z-biased Pauli channel.
+    """
+    # Approximate: mostly Z errors, some X
+    px = gamma * 0.1
+    pz = gamma * 0.9
+    circuit.append("PAULI_CHANNEL_1", q, [px, 0.0, pz])
+
+c = tsim.Circuit()
+c.append("X", 0)  # Prepare |1⟩
+amplitude_damping(c, 0, gamma=0.1)
+c.append("M", 0)
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=10000)
+print(f"P(0) = {np.mean(samples == 0):.3f}")  # Should be ~0.1
+```
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Stim Noise Reference" icon="book" href="https://github.com/quantumlib/Stim/blob/main/doc/gates.md">
+    Complete list of noise instructions
+  </Card>
+  <Card title="GPU Acceleration" icon="gauge" href="/guides/gpu-acceleration">
+    Speed up noisy simulations
+  </Card>
+  <Card title="PyMatching" icon="diagram-project" href="https://pymatching.readthedocs.io/">
+    Decode with detector error models
+  </Card>
+  <Card title="API Reference" icon="code" href="/api-reference/introduction">
+    Noise method documentation
+  </Card>
+</CardGroup>

@@ -1,0 +1,286 @@
+---
+title: "ZX-Graph Operations"
+description: "Advanced ZX-calculus graph operations for quantum circuit analysis"
+---
+
+## Overview
+
+Tsim uses ZX-calculus as its internal representation for quantum circuits. The ZX-calculus is a graphical language for reasoning about linear maps between qubits, represented as diagrams with green (Z) and red (X) spiders connected by wires and hadamard edges.
+
+ZX-graphs provide a powerful intermediate representation that enables:
+- Circuit optimization through graph rewriting
+- Analysis of quantum circuit structure
+- Efficient simulation via graph reduction
+- Integration with the PyZX ecosystem
+
+<Warning>
+These methods expose low-level graph operations intended for advanced users familiar with ZX-calculus. For standard simulation workflows, use the high-level sampler API instead.
+</Warning>
+
+## Core Methods
+
+### get_graph()
+
+Construct the ZX-graph representation of a circuit.
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    H 0
+    T 0
+    CNOT 0 1
+''')
+
+graph = circuit.get_graph()
+print(f"Graph has {len(list(graph.vertices()))} vertices")
+```
+
+**Returns:** `pyzx_param.graph.base.BaseGraph`
+
+The returned graph is a direct translation of the circuit into ZX-calculus:
+- Qubits are represented as horizontal wires
+- Gates become patterns of spiders and edges
+- Non-Clifford gates (T, rotations) are encoded with parametric phases
+
+**Source:** `src/tsim/circuit.py:630`
+
+### get_sampling_graph()
+
+Get a ZX-graph prepared for computing measurement or detector probabilities.
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+    M 0 1
+''')
+
+# Graph for sampling measurements
+meas_graph = circuit.get_sampling_graph(sample_detectors=False)
+
+# Graph for sampling detectors and observables
+det_graph = circuit.get_sampling_graph(sample_detectors=True)
+```
+
+**Parameters:**
+- `sample_detectors` (bool): If `False`, prepare for measurement sampling. If `True`, prepare for detector/observable sampling.
+
+**Returns:** `pyzx_param.graph.base.BaseGraph`
+
+This method constructs a specialized graph for probability computation:
+
+1. **Doubles the diagram**: Composes the circuit with its adjoint (|ψ⟩⟨ψ|)
+2. **Connects measurement vertices**: Links corresponding measurement nodes from both copies
+3. **Adds output nodes**:
+   - For measurements (`sample_detectors=False`): Output nodes for each measurement bit
+   - For detectors (`sample_detectors=True`): Output nodes for each detector and observable
+
+The resulting graph can be reduced and evaluated to compute probabilities efficiently.
+
+**Source:** `src/tsim/circuit.py:635`, `src/tsim/core/graph.py:146`
+
+## Matrix and Tensor Conversions
+
+### to_tensor()
+
+Convert the circuit to its tensor representation.
+
+```python
+import tsim
+import numpy as np
+
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+''')
+
+tensor = circuit.to_tensor()
+print(f"Tensor shape: {tensor.shape}")
+print(f"Tensor dtype: {tensor.dtype}")
+```
+
+**Returns:** Complex numpy array representing the quantum state transformation
+
+This method:
+1. Parses the circuit into a ZX-graph
+2. Normalizes the graph
+3. Evaluates the graph to a tensor
+
+<Warning>
+Tensor conversion has exponential memory cost in the number of qubits. Only use this for small circuits (typically ≤20 qubits).
+</Warning>
+
+**Source:** `src/tsim/circuit.py:611`
+
+### to_matrix()
+
+Convert the circuit to its unitary matrix representation.
+
+```python
+import tsim
+import numpy as np
+
+circuit = tsim.Circuit('''
+    H 0
+    T 0
+''')
+
+matrix = circuit.to_matrix()
+print(f"Matrix shape: {matrix.shape}")
+
+# Verify unitarity
+identity = matrix @ matrix.T.conj()
+print(f"Is unitary: {np.allclose(identity, np.eye(len(identity)))}")
+```
+
+**Returns:** Complex numpy array representing the unitary operator
+
+The matrix represents the full unitary transformation implemented by the circuit. This is equivalent to `to_tensor()` but explicitly constructs the matrix form.
+
+**Source:** `src/tsim/circuit.py:618`
+
+## T-count Analysis
+
+### tcount()
+
+Count the number of T gates (and T† gates) in the circuit.
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    H 0
+    T 0
+    CNOT 0 1
+    T_DAG 1
+    T 0
+''')
+
+count = circuit.tcount()
+print(f"Circuit has {count} T gates")  # Output: 3
+```
+
+**Returns:** `int`
+
+T-count is a critical complexity metric for quantum circuits:
+- T gates are expensive to implement fault-tolerantly
+- Lower T-count correlates with shorter circuit execution time on NISQ devices
+- T-count determines the stabilizer rank (number of stabilizer states needed for simulation)
+
+This method uses PyZX's internal counting after parsing to a ZX-graph, accounting for gate cancellations and simplifications.
+
+**Source:** `src/tsim/circuit.py:625`
+
+## Working with PyZX
+
+Tsim uses the `pyzx_param` library (a parametric fork of PyZX) for ZX-graph operations. Graphs returned by tsim methods are fully compatible with PyZX functions.
+
+### Graph Reduction
+
+```python
+import tsim
+import pyzx_param as zx
+
+circuit = tsim.Circuit('''
+    H 0
+    S 0
+    H 0
+    S 0
+    H 0
+''')
+
+graph = circuit.get_graph()
+print(f"Original: {len(list(graph.vertices()))} vertices")
+
+# Apply ZX-calculus rewrite rules
+zx.full_reduce(graph, paramSafe=True)
+print(f"Reduced: {len(list(graph.vertices()))} vertices")
+```
+
+### Graph Visualization
+
+```python
+import tsim
+import pyzx_param as zx
+
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+    T 0
+    CNOT 0 1
+''')
+
+graph = circuit.get_graph()
+zx.draw(graph)  # Opens interactive visualization
+```
+
+### Graph Operations
+
+Common PyZX operations on tsim graphs:
+
+```python
+import tsim
+import pyzx_param as zx
+
+circuit = tsim.Circuit('H 0\nCNOT 0 1')
+graph = circuit.get_graph()
+
+# Check graph properties
+num_vertices = len(list(graph.vertices()))
+num_edges = len(list(graph.edges()))
+
+# Access vertex data
+for v in graph.vertices():
+    vtype = graph.type(v)  # Vertex type (X, Z, H, BOUNDARY)
+    phase = graph.phase(v)  # Phase value
+    qubit = graph.qubit(v)  # Qubit index
+    row = graph.row(v)      # Depth/row position
+
+# Graph transformations
+graph_copy = graph.copy()
+graph_adj = graph.adjoint()
+graph_composed = graph.copy()
+graph_composed.compose(graph_adj)
+```
+
+## Advanced: Connected Components
+
+For advanced users working with graph decomposition:
+
+```python
+import tsim
+from tsim.core.graph import connected_components
+
+circuit = tsim.Circuit('''
+    H 0
+    M 0
+    H 1
+    M 1
+''')
+
+graph = circuit.get_sampling_graph()
+components = connected_components(graph)
+
+for i, comp in enumerate(components):
+    print(f"Component {i}:")
+    print(f"  Vertices: {len(list(comp.graph.vertices()))}")
+    print(f"  Output indices: {comp.output_indices}")
+```
+
+This is used internally during compilation to parallelize independent parts of the circuit.
+
+## References
+
+- [ZX-Calculus Overview](https://zxcalculus.com/)
+- [PyZX Documentation](https://pyzx.readthedocs.io/)
+- Coecke & Duncan (2011): "Interacting Quantum Observables: Categorical Algebra and Diagrammatics"
+- van de Wetering (2020): "ZX-calculus for the working quantum computer scientist"
+
+## See Also
+
+- [Circuit API](/api/circuit) - High-level circuit operations
+- [Compilation Pipeline](/api/advanced/compilation) - How graphs are compiled for sampling
+- [Samplers](/concepts/samplers) - Using compiled circuits for measurement sampling

@@ -1,0 +1,196 @@
+---
+title: Non-Clifford Gates
+description: Reference for non-Clifford gates in tsim (T and T_DAG)
+---
+
+## Overview
+
+Non-Clifford gates extend tsim beyond pure Clifford operations, enabling universal quantum computation. While these gates increase simulation complexity through stabilizer rank decomposition, tsim can efficiently simulate circuits with hundreds of qubits as long as the number of non-Clifford gates remains manageable.
+
+## T and T_DAG Gates
+
+The T gate and its adjoint T† (T_DAG) are the primary non-Clifford gates in tsim. These gates complete the Clifford+T gate set, which is universal for quantum computation and forms the basis of many fault-tolerant quantum computing schemes.
+
+### Mathematical Definition
+
+The T gate applies a π/4 phase rotation around the Z axis:
+
+$$
+T =
+\left(
+\begin{array}{cc}
+1 & 0 \\
+0 & e^{i\pi/4}
+\end{array}
+\right)
+$$
+
+The T_DAG gate (T†) is the inverse, applying a -π/4 rotation:
+
+$$
+T^\dagger =
+\left(
+\begin{array}{cc}
+1 & 0 \\
+0 & e^{-i\pi/4}
+\end{array}
+\right)
+$$
+
+### Syntax
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# Apply T gate to single qubit
+c.append("T", 0)
+
+# Apply T_DAG gate
+c.append("T_DAG", 0)
+
+# Apply to multiple qubits
+c.append("T", [0, 1, 2])
+```
+
+### String Syntax
+
+```python
+c = tsim.Circuit("""
+    T 0 1 2     # Apply T to qubits 0, 1, 2
+    T_DAG 0     # Apply T_DAG to qubit 0
+""")
+```
+
+## Implementation Details
+
+### Internal Representation
+
+Internally, tsim represents T and T_DAG gates using a tagging system:
+
+- **T gate**: Stored as an S gate (Clifford) with a special `"T"` tag
+- **T_DAG gate**: Stored as an S_DAG gate with a `"T"` tag
+
+This representation allows tsim to:
+1. Leverage Stim's Clifford infrastructure
+2. Track non-Clifford operations for stabilizer rank decomposition
+3. Apply ZX-calculus simplification rules
+
+From `src/tsim/circuit.py:133-138`:
+
+```python
+if name == "T":
+    name = "S"
+    tag = "T"
+elif name == "T_DAG":
+    name = "S_DAG"
+    tag = "T"
+```
+
+### ZX-Calculus Representation
+
+In the ZX-calculus graph representation used internally:
+
+- T gates are represented as Z-spider vertices with phase π/4
+- T_DAG gates are represented as Z-spider vertices with phase -π/4
+
+This allows efficient application of graph rewrite rules for simplification.
+
+## Examples
+
+### Basic Usage
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    T 0
+    H 0
+    T 0
+    H 0
+    M 0
+""")
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=1000)
+```
+
+### Clifford+T Circuit
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    T 0
+    H 1
+    CNOT 0 1
+    T 1
+    T_DAG 0
+    CNOT 0 1
+    H 0
+    H 1
+    M 0 1
+""")
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=1000)
+print(samples)
+```
+
+### Counting T Gates
+
+You can count the number of T gates in a circuit using the `tcount()` method:
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    H 0
+    T 0
+    T 0
+    T_DAG 1
+    CNOT 0 1
+""")
+
+print(f"T-count: {c.tcount()}")  # Output: T-count: 3
+```
+
+<Note>
+The T-count is an important metric for quantum circuit complexity, especially in fault-tolerant quantum computing where T gates are significantly more expensive than Clifford gates.
+</Note>
+
+## Relationship to S Gate
+
+The T gate and S gate are related by:
+
+$$
+S = T \cdot T = T^2
+$$
+
+This means applying T twice is equivalent to applying S (a π/2 rotation). Similarly:
+
+$$
+Z = S \cdot S = T \cdot T \cdot T \cdot T = T^4
+$$
+
+## Performance Considerations
+
+The computational cost of simulating circuits with T gates scales with the stabilizer rank, which grows exponentially with the number of T gates. However, tsim uses:
+
+1. **ZX-calculus simplification** to reduce T-count before simulation
+2. **GPU acceleration** for tensor operations when available
+3. **Efficient stabilizer rank decomposition** based on the Sutcliffe and Kissinger algorithm
+
+These optimizations allow tsim to handle circuits with hundreds of qubits and moderate T-counts.
+
+<Note>
+For best performance, minimize the number of T gates in your circuit and apply simplification passes where possible.
+</Note>
+
+## See Also
+
+- [Rotation Gates](/api/gates/rotation-gates) - For arbitrary angle rotations including R_Z
+- [Clifford Gates](/api/gates/clifford-gates) - For the S gate and other Clifford operations

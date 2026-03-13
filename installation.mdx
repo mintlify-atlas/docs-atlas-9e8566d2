@@ -1,0 +1,141 @@
+---
+title: Installation
+description: Install tsim with pip or uv, including GPU support
+---
+
+# Installation
+
+Install tsim using your preferred Python package manager. Tsim requires Python 3.10 or later.
+
+## Requirements
+
+- **Python**: 3.10, 3.11, 3.12, or 3.13
+- **Optional**: NVIDIA GPU with CUDA 12 or CUDA 13 for GPU acceleration
+
+## Basic Installation
+
+<CodeGroup>
+```bash pip
+pip install bloqade-tsim
+```
+
+```bash uv
+uv add bloqade-tsim
+```
+</CodeGroup>
+
+This installs the CPU version of tsim with all required dependencies including JAX, NumPy, and Stim.
+
+## GPU Installation
+
+For GPU-accelerated simulation, install tsim with CUDA support:
+
+<CodeGroup>
+```bash CUDA 13 (pip)
+pip install "bloqade-tsim[cuda13]"
+```
+
+```bash CUDA 12 (pip)
+pip install "bloqade-tsim[cuda12]"
+```
+
+```bash CUDA 13 (uv)
+uv add "bloqade-tsim[cuda13]"
+```
+
+```bash CUDA 12 (uv)
+uv add "bloqade-tsim[cuda12]"
+```
+</CodeGroup>
+
+<Note>
+Choose the CUDA version that matches your installed NVIDIA drivers. CUDA 13 requires JAX 0.6.0 or later, while CUDA 12 works with JAX 0.4.38 or later.
+</Note>
+
+<Tip>
+If you're unsure which CUDA version you have, run `nvidia-smi` in your terminal. The CUDA version is shown in the top right of the output.
+</Tip>
+
+## Verify Installation
+
+After installation, verify that tsim is working correctly:
+
+<Steps>
+  <Step title="Import tsim">
+    Open a Python interpreter and import tsim:
+    
+    ```python
+    import tsim
+    print(tsim.__version__)
+    ```
+    
+    This should print the installed version without any errors.
+  </Step>
+  
+  <Step title="Create a simple circuit">
+    Try creating and running a simple circuit:
+    
+    ```python
+    import tsim
+    
+    c = tsim.Circuit("""
+        H 0
+        CNOT 0 1
+        M 0 1
+    """)
+    
+    sampler = c.compile_sampler()
+    samples = sampler.sample(shots=10)
+    print(samples)
+    ```
+    
+    You should see a 10×2 array of measurement results.
+  </Step>
+  
+  <Step title="Verify GPU support (optional)">
+    If you installed with CUDA support, verify that JAX can see your GPU:
+    
+    ```python
+    import jax
+    print(jax.devices())
+    ```
+    
+    You should see one or more GPU devices listed. If you only see CPU devices, check your CUDA installation.
+  </Step>
+</Steps>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="ImportError: No module named 'tsim'">
+    Make sure you installed the package with the correct name:
+    ```bash
+    pip install bloqade-tsim
+    ```
+    Note the package name is `bloqade-tsim` but you import it as `tsim`.
+  </Accordion>
+  
+  <Accordion title="GPU not detected after installing CUDA support">
+    - Verify your NVIDIA drivers are installed: `nvidia-smi`
+    - Check that you installed the correct CUDA version for your drivers
+    - Try reinstalling JAX with CUDA support directly:
+      ```bash
+      pip install --upgrade "jax[cuda13]"
+      ```
+  </Accordion>
+  
+  <Accordion title="Python version incompatibility">
+    Tsim requires Python 3.10 or later. Check your Python version:
+    ```bash
+    python --version
+    ```
+    
+    If you have an older version, consider using [pyenv](https://github.com/pyenv/pyenv) or [uv](https://docs.astral.sh/uv/) to manage multiple Python versions.
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<Card title="Quickstart Guide" icon="rocket" href="./quickstart">
+  Learn how to create your first quantum circuit with tsim
+</Card>

@@ -1,0 +1,355 @@
+---
+title: Gates
+description: Quantum gates supported by tsim
+---
+
+# Gates
+
+tsim supports all Stim gates plus additional non-Clifford gates for more expressive quantum circuits. Gates are the building blocks of quantum circuits, representing unitary operations on qubits.
+
+## Gate Categories
+
+Gates in tsim fall into several categories:
+
+<CardGroup cols={2}>
+  <Card title="Clifford Gates" icon="cube">
+    Efficient gates that preserve the stabilizer formalism (H, S, CNOT, etc.)
+  </Card>
+  <Card title="Non-Clifford Gates" icon="wand-magic-sparkles">
+    Gates that go beyond Clifford operations (T, T_DAG, rotations)
+  </Card>
+  <Card title="Noise Channels" icon="wave-pulse">
+    Error models for realistic quantum simulations
+  </Card>
+  <Card title="Measurements" icon="magnifying-glass">
+    Collapsing operations that extract classical information
+  </Card>
+</CardGroup>
+
+## Stim Compatibility
+
+tsim is designed to be a drop-in replacement for Stim:
+
+<Note>
+  All [Stim gates](https://github.com/quantumlib/Stim/wiki/Stim-v1.9-Gate-Reference) are supported in tsim. Existing Stim circuits should work without modification.
+</Note>
+
+This includes:
+- **Pauli gates**: I, X, Y, Z
+- **Clifford gates**: H, S, S_DAG, SQRT_X, SQRT_Y, etc.
+- **Two-qubit gates**: CNOT, CZ, CY, SWAP, ISWAP, etc.
+- **Noise channels**: DEPOLARIZE1, DEPOLARIZE2, PAULI_CHANNEL_1, X_ERROR, etc.
+- **Measurements**: M, MX, MY, MR, MPP, etc.
+- **Annotations**: DETECTOR, OBSERVABLE_INCLUDE, TICK, etc.
+
+## Non-Clifford Gates
+
+The key feature of tsim is support for non-Clifford gates, which are essential for universal quantum computation.
+
+### T and T_DAG Gates
+
+The T gate applies a π/4 phase rotation:
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    T 0      # Apply T to qubit 0
+    T_DAG 1  # Apply T† to qubit 1
+''')
+```
+
+The T gate is defined as:
+
+$$
+T = \begin{pmatrix}
+1 & 0 \\
+0 & e^{i\pi/4}
+\end{pmatrix}
+$$
+
+And T_DAG (T-dagger) is its inverse:
+
+$$
+T^\dagger = \begin{pmatrix}
+1 & 0 \\
+0 & e^{-i\pi/4}
+\end{pmatrix}
+$$
+
+<Tip>
+  T gates are crucial for quantum algorithms but increase circuit complexity. Use `circuit.tcount()` to count the number of T gates in your circuit.
+</Tip>
+
+### Rotation Gates: R_X, R_Y, R_Z
+
+Parametric rotation gates around the X, Y, and Z axes:
+
+```python
+circuit = tsim.Circuit('''
+    R_X(0.5) 0   # Rotate around X by π/2
+    R_Y(0.25) 1  # Rotate around Y by π/4  
+    R_Z(1.0) 2   # Rotate around Z by π
+''')
+```
+
+The rotation gates are defined as:
+
+$$
+\begin{align*}
+R_X(\alpha) &= \begin{pmatrix}
+\cos(\alpha\pi/2) & -i\sin(\alpha\pi/2) \\
+-i\sin(\alpha\pi/2) & \cos(\alpha\pi/2)
+\end{pmatrix} \\
+\\
+R_Y(\alpha) &= \begin{pmatrix}
+\cos(\alpha\pi/2) & -\sin(\alpha\pi/2) \\
+\sin(\alpha\pi/2) & \cos(\alpha\pi/2)
+\end{pmatrix} \\
+\\
+R_Z(\alpha) &= \begin{pmatrix}
+e^{-i\alpha\pi/2} & 0 \\
+0 & e^{i\alpha\pi/2}
+\end{pmatrix}
+\end{align*}
+$$
+
+Where α is specified in units of π.
+
+### U3 Gate
+
+The general single-qubit unitary with three parameters:
+
+```python
+circuit = tsim.Circuit('''
+    U3(0.5, 0.25, 0.125) 0
+''')
+```
+
+The U3 gate is defined as:
+
+$$
+U_3(\theta, \phi, \lambda) = \begin{pmatrix}
+\cos(\theta\pi/2) & -e^{i\lambda\pi}\sin(\theta\pi/2) \\
+e^{i\phi\pi}\sin(\theta\pi/2) & e^{i(\phi+\lambda)\pi}\cos(\theta\pi/2)
+\end{pmatrix}
+$$
+
+All three parameters are specified in units of π.
+
+<Note>
+  The U3 gate can represent any single-qubit unitary and is commonly used in variational quantum algorithms.
+</Note>
+
+## How Non-Clifford Gates Work Internally
+
+Understanding how tsim represents non-Clifford gates helps explain performance characteristics:
+
+### Internal Representation
+
+From `circuit.py` (lines 133-155), we can see that non-Clifford gates are stored as identity gates with special tags:
+
+```python
+# T gates become S gates with "T" tag
+if name == "T":
+    name = "S"
+    tag = "T"
+elif name == "T_DAG":
+    name = "S_DAG"
+    tag = "T"
+
+# Rotation gates become I gates with parametric tags
+elif name in ("R_X", "R_Y", "R_Z"):
+    tag = f"{name}(theta={angle}*pi)"
+    name = "I"
+
+# U3 becomes I with three-parameter tag
+elif name == "U3":
+    tag = f"U3(theta={theta}*pi, phi={phi}*pi, lambda={lam}*pi)"
+    name = "I"
+```
+
+This representation allows tsim to:
+1. Leverage Stim's efficient Clifford operations
+2. Track non-Clifford operations separately
+3. Apply ZX-calculus simplifications
+
+### ZX Graph Representation
+
+From `instructions.py`, non-Clifford gates are represented in the ZX-calculus as:
+
+```python
+def t(b: GraphRepresentation, qubit: int) -> None:
+    """Apply T gate (π/4 Z rotation)."""
+    z_phase(b, qubit, Fraction(1, 4))
+
+def r_z(b: GraphRepresentation, qubit: int, phase: Fraction) -> None:
+    """Apply R_Z rotation gate."""
+    z_phase(b, qubit, phase)
+    b.graph.scalar.add_phase(-phase / 2)
+```
+
+Phase rotations are represented as spider nodes in the ZX diagram, enabling powerful simplification rules.
+
+## Clifford Gates
+
+While tsim supports non-Clifford gates, Clifford gates remain the most efficient to simulate:
+
+### Single-Qubit Clifford Gates
+
+```python
+circuit = tsim.Circuit('''
+    H 0           # Hadamard
+    S 0           # Phase gate (√Z)
+    S_DAG 0       # S-dagger
+    SQRT_X 0      # √X gate
+    SQRT_Y 0      # √Y gate
+    H_XY 0        # X-Y Hadamard
+    H_YZ 0        # Y-Z Hadamard
+    C_XYZ 0       # Axis cycling (X→Y→Z)
+    C_ZYX 0       # Reverse axis cycling
+''')
+```
+
+### Two-Qubit Clifford Gates
+
+```python
+circuit = tsim.Circuit('''
+    CNOT 0 1       # Controlled-X
+    CZ 0 1         # Controlled-Z
+    CY 0 1         # Controlled-Y
+    SWAP 0 1       # Swap qubits
+    ISWAP 0 1      # iSWAP gate
+    SQRT_XX 0 1    # √XX interaction
+    SQRT_YY 0 1    # √YY interaction
+    SQRT_ZZ 0 1    # √ZZ interaction
+''')
+```
+
+## Noise Channels
+
+Realistic quantum simulations require noise models:
+
+### Single-Qubit Noise
+
+```python
+circuit = tsim.Circuit('''
+    # Depolarizing noise
+    DEPOLARIZE1(0.001) 0
+    
+    # Pauli channel (custom X/Y/Z probabilities)
+    PAULI_CHANNEL_1(0.01, 0.02, 0.03) 0
+    
+    # Individual Pauli errors
+    X_ERROR(0.01) 0
+    Y_ERROR(0.01) 0
+    Z_ERROR(0.01) 0
+''')
+```
+
+### Two-Qubit Noise
+
+```python
+circuit = tsim.Circuit('''
+    # Two-qubit depolarizing noise
+    DEPOLARIZE2(0.01) 0 1
+    
+    # Two-qubit Pauli channel (15 parameters)
+    PAULI_CHANNEL_2(0.001, 0.001, ...) 0 1
+''')
+```
+
+<Note>
+  Noise channels are represented internally as parametric vertices in the ZX graph. tsim uses JAX to sample error configurations efficiently on GPU.
+</Note>
+
+## Measurement Gates
+
+Measurements collapse quantum states and extract classical information:
+
+### Basis Measurements
+
+```python
+circuit = tsim.Circuit('''
+    M 0 1 2        # Z-basis measurement
+    MX 0 1         # X-basis measurement
+    MY 0           # Y-basis measurement
+''')
+```
+
+### Reset Measurements
+
+```python
+circuit = tsim.Circuit('''
+    MR 0           # Measure and reset to |0⟩
+    MRX 0          # Measure in X basis and reset to |+⟩
+    MRY 0          # Measure in Y basis and reset to |i⟩
+''')
+```
+
+### Pauli Product Measurements
+
+```python
+circuit = tsim.Circuit('''
+    # Measure X₀Z₁Y₂
+    MPP X0*Z1*Y2
+    
+    # Measure multiple products
+    MPP X0*X1 Z0*Z1
+''')
+```
+
+## Performance Considerations
+
+<Accordion title="Why are Clifford gates faster?">
+Clifford gates preserve the stabilizer formalism, allowing simulation of n qubits with O(n²) memory. Non-Clifford gates require exponential resources in the number of such gates.
+</Accordion>
+
+<Accordion title="How many T gates can tsim handle?">
+tsim uses stabilizer rank decomposition, which scales as O(2^t) where t is the T-count. In practice:
+- **< 20 T gates**: Very fast
+- **20-40 T gates**: Practical with GPU
+- **> 40 T gates**: May be slow or require large memory
+
+The exact limit depends on circuit structure and available memory.
+</Accordion>
+
+<Accordion title="Do rotation gates have the same cost as T gates?">
+No. Each rotation gate can increase complexity more than a single T gate because they may require higher stabilizer rank. The U3 gate, being the most general, typically has the highest cost.
+</Accordion>
+
+## Using Gates Programmatically
+
+You can also append gates using the Circuit API:
+
+```python
+import tsim
+
+circuit = tsim.Circuit()
+
+# Clifford gates
+circuit.append('H', 0)
+circuit.append('CNOT', [0, 1])
+
+# Non-Clifford gates
+circuit.append('T', 0)
+circuit.append('R_X', 1, arg=0.5)
+circuit.append('U3', 2, arg=[0.5, 0.25, 0.125])
+
+# Noise
+circuit.append('DEPOLARIZE1', [0, 1], arg=0.001)
+
+# Measurements
+circuit.append('M', [0, 1])
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Circuits" icon="diagram-project" href="/concepts/circuits">
+    Learn how to build and manipulate circuits
+  </Card>
+  <Card title="Samplers" icon="dice" href="/concepts/samplers">
+    Compile circuits into efficient samplers
+  </Card>
+</CardGroup>

@@ -1,0 +1,393 @@
+---
+title: Noise Channels
+description: Reference for noise channels and error operations in tsim
+---
+
+## Overview
+
+Noise channels model imperfect quantum operations by applying probabilistic errors to qubits. TSIM supports all Stim noise channels, allowing realistic simulation of noisy quantum circuits and testing of quantum error correction codes.
+
+Noise channels are essential for:
+- Simulating realistic quantum hardware
+- Testing quantum error correction protocols
+- Estimating logical error rates
+- Designing fault-tolerant circuits
+
+## Pauli Error Channels
+
+Pauli error channels apply single Pauli errors (X, Y, or Z) with specified probabilities.
+
+### X_ERROR
+
+Applies an X (bit flip) error with probability p:
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# 10% chance of X error on qubit 0
+c.append("X_ERROR", 0, arg=0.1)
+
+# 5% chance of X error on qubits 0 and 1  
+c.append("X_ERROR", [0, 1], arg=0.05)
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    X_ERROR(0.1) 0
+    X_ERROR(0.05) 0 1
+""")
+```
+
+### Y_ERROR
+
+Applies a Y error with probability p:
+
+```python
+c = tsim.Circuit()
+
+# 10% chance of Y error
+c.append("Y_ERROR", 0, arg=0.1)
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    Y_ERROR(0.1) 0
+    Y_ERROR(0.05) 0 1 2
+""")
+```
+
+### Z_ERROR
+
+Applies a Z (phase flip) error with probability p:
+
+```python
+c = tsim.Circuit()
+
+# 10% chance of Z error
+c.append("Z_ERROR", 0, arg=0.1)
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    Z_ERROR(0.1) 0
+    Z_ERROR(0.02) 0 1 2 3
+""")
+```
+
+<Note>
+Note: Y_ERROR applies Y = iXZ, which is both a bit flip and phase flip.
+</Note>
+
+## Depolarizing Channels
+
+Depolarizing channels apply Pauli errors uniformly across all non-identity Paulis.
+
+### DEPOLARIZE1
+
+Single-qubit depolarizing channel. Applies X, Y, or Z error with equal probability (p/3 each):
+
+$$
+\rho \rightarrow (1-p)\rho + \frac{p}{3}(X\rho X + Y\rho Y + Z\rho Z)
+$$
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# 15% total error rate (5% each for X, Y, Z)
+c.append("DEPOLARIZE1", 0, arg=0.15)
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    H 0
+    DEPOLARIZE1(0.001) 0  # 0.1% total error rate
+    CNOT 0 1
+""")
+```
+
+### DEPOLARIZE2
+
+Two-qubit depolarizing channel. Applies any of the 15 non-identity two-qubit Pauli errors with equal probability (p/15 each):
+
+$$
+\rho \rightarrow (1-p)\rho + \frac{p}{15}\sum_{P \neq II} P\rho P
+$$
+
+where P ranges over {I,X,Y,Z} ⊗ {I,X,Y,Z} excluding II.
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# Apply two-qubit depolarizing error
+c.append("CNOT", [0, 1])
+c.append("DEPOLARIZE2", [0, 1], arg=0.01)  # 1% error rate
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    CNOT 0 1
+    DEPOLARIZE2(0.01) 0 1  # 1% total error rate
+""")
+```
+
+<Note>
+DEPOLARIZE2 should be applied to the same qubits that a two-qubit gate was applied to, modeling the noise of that gate.
+</Note>
+
+## Pauli Channel (General)
+
+General Pauli channels allow specifying independent probabilities for each Pauli error.
+
+### PAULI_CHANNEL_1
+
+Single-qubit Pauli channel with independent X, Y, and Z error probabilities:
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# px=10% X error, py=5% Y error, pz=2% Z error
+c.append("PAULI_CHANNEL_1", 0, arg=[0.1, 0.05, 0.02])
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    PAULI_CHANNEL_1(0.1, 0.05, 0.02) 0
+    PAULI_CHANNEL_1(0.01, 0.01, 0.01) 1 2 3
+""")
+```
+
+**Parameters:**
+- First argument: px (probability of X error)
+- Second argument: py (probability of Y error)  
+- Third argument: pz (probability of Z error)
+
+<Note>
+The probabilities px, py, pz should sum to at most 1. The remaining probability (1 - px - py - pz) is the probability of no error.
+</Note>
+
+### PAULI_CHANNEL_2
+
+Two-qubit Pauli channel with independent probabilities for all 15 two-qubit Pauli errors:
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# Specify probabilities for IX, IY, IZ, XI, XX, XY, XZ, YI, YX, YY, YZ, ZI, ZX, ZY, ZZ
+c.append("PAULI_CHANNEL_2", [0, 1], arg=[
+    0.01, 0.01, 0.01,  # IX, IY, IZ
+    0.01, 0.01, 0.01, 0.01,  # XI, XX, XY, XZ
+    0.01, 0.01, 0.01, 0.01,  # YI, YX, YY, YZ
+    0.01, 0.01, 0.01, 0.01   # ZI, ZX, ZY, ZZ
+])
+```
+
+**String syntax:**
+
+```python
+c = tsim.Circuit("""
+    PAULI_CHANNEL_2(0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01) 0 1
+""")
+```
+
+**Parameter order:**
+1. p_IX - Probability of I⊗X error
+2. p_IY - Probability of I⊗Y error
+3. p_IZ - Probability of I⊗Z error
+4. p_XI - Probability of X⊗I error
+5. p_XX - Probability of X⊗X error
+6. p_XY - Probability of X⊗Y error
+7. p_XZ - Probability of X⊗Z error
+8. p_YI - Probability of Y⊗I error
+9. p_YX - Probability of Y⊗X error
+10. p_YY - Probability of Y⊗Y error
+11. p_YZ - Probability of Y⊗Z error
+12. p_ZI - Probability of Z⊗I error
+13. p_ZX - Probability of Z⊗X error
+14. p_ZY - Probability of Z⊗Y error
+15. p_ZZ - Probability of Z⊗Z error
+
+## Examples
+
+### Noisy Bell State
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    # Prepare Bell state with noise
+    H 0
+    DEPOLARIZE1(0.001) 0
+    
+    CNOT 0 1
+    DEPOLARIZE2(0.01) 0 1
+    
+    # Noisy measurements
+    M(0.01) 0 1
+    
+    # Detector for correlation
+    DETECTOR rec[-1] rec[-2]
+""")
+
+sampler = c.compile_detector_sampler()
+samples = sampler.sample(shots=10000)
+print(f"Error rate: {samples.mean():.4f}")
+```
+
+### Testing Error Correction
+
+```python
+import tsim
+
+c = tsim.Circuit("""
+    # Prepare |+> state
+    H 0
+    
+    # Encode into 3-qubit bit-flip code
+    CNOT 0 1
+    CNOT 0 2
+    
+    # Add noise
+    X_ERROR(0.1) 0 1 2
+    
+    # Syndrome measurements
+    CNOT 0 3
+    CNOT 1 3
+    CNOT 1 4  
+    CNOT 2 4
+    M 3 4
+    
+    # Detectors for syndromes
+    DETECTOR rec[-2]
+    DETECTOR rec[-1]
+    
+    # Decode and measure data
+    H 0
+    M 0
+""")
+
+sampler = c.compile_detector_sampler()
+samples = sampler.sample(shots=1000)
+```
+
+### Biased Noise
+
+```python
+import tsim
+
+# Model bias toward Z errors (common in some physical systems)
+c = tsim.Circuit("""
+    H 0
+    PAULI_CHANNEL_1(0.001, 0.001, 0.1) 0  # Much higher Z error rate
+    CNOT 0 1
+    M 0 1
+""")
+
+sampler = c.compile_sampler()
+samples = sampler.sample(shots=1000)
+```
+
+### Correlated Errors
+
+For correlated errors affecting multiple qubits, use the CORRELATED_ERROR instruction:
+
+```python
+c = tsim.Circuit("""
+    # 1% chance of correlated X error on qubits 0 and 1
+    CORRELATED_ERROR(0.01) X0 X1
+    
+    # 0.5% chance of Y error on 0 and Z error on 1
+    CORRELATED_ERROR(0.005) Y0 Z1
+""")
+```
+
+## Measurement Errors
+
+Measurement operations can include bit-flip errors:
+
+```python
+import tsim
+
+c = tsim.Circuit()
+
+# Measurement with 1% error rate
+c.append("M", 0, arg=0.01)
+
+# String syntax
+c = tsim.Circuit("""
+    H 0
+    CNOT 0 1  
+    M(0.01) 0 1  # 1% measurement error on each qubit
+""")
+```
+
+The error probability represents the chance that the measurement result is flipped.
+
+## Implementation Details
+
+### Internal Representation
+
+Noise channels are represented in the ZX-calculus graph as parametric error vertices:
+
+- Simple Pauli errors (X_ERROR, Y_ERROR, Z_ERROR) insert single error vertices
+- Compound channels (DEPOLARIZE1, PAULI_CHANNEL_1) insert multiple error vertices with a shared probability array
+- Two-qubit channels insert four error vertices (for X and Z components on each qubit)
+
+From `src/tsim/core/instructions.py`, the internal functions:
+
+```python
+def x_error(b: GraphRepresentation, qubit: int, p: float) -> None:
+    """Apply X error with probability p."""
+    b.channel_probs.append(error_probs(p))
+    _error(b, qubit, VertexType.X, f"e{b.num_error_bits}")
+    b.num_error_bits += 1
+
+def pauli_channel_1(b: GraphRepresentation, qubit: int, px: float, py: float, pz: float) -> None:
+    """Apply single-qubit Pauli channel with given X, Y, Z error probabilities."""
+    b.channel_probs.append(pauli_channel_1_probs(px, py, pz))
+    _error(b, qubit, VertexType.Z, f"e{b.num_error_bits}")
+    _error(b, qubit, VertexType.X, f"e{b.num_error_bits + 1}")
+    b.num_error_bits += 2
+```
+
+### Probability Representation
+
+Each noise channel stores a probability array that determines the distribution over error outcomes during sampling. For example:
+
+- `X_ERROR(p)` → `[1-p, p]` (no error, X error)
+- `PAULI_CHANNEL_1(px, py, pz)` → `[1-px-py-pz, px, py, pz, ...]` (4 outcomes)
+- `DEPOLARIZE1(p)` → `[1-p, p/3, p/3, p/3, ...]` (I, X, Y, Z)
+
+## Performance Considerations
+
+- Noise channels increase the stabilizer rank, making simulation more expensive
+- The cost grows exponentially with the number of independent noise sources
+- GPU acceleration helps with sampling from noisy circuits
+- For error correction simulations, use the detector error model (DEM) for efficient analysis
+
+## See Also
+
+- [Clifford Gates](/api/gates/clifford-gates) - For noiseless gate operations
+- [Non-Clifford Gates](/api/gates/non-clifford-gates) - For T gates and non-Clifford operations
+- Complete noise channel reference: [Stim Noise Reference](https://github.com/quantumlib/Stim/wiki/Stim-v1.9-Gate-Reference)

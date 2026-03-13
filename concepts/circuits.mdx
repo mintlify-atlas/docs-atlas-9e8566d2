@@ -1,0 +1,317 @@
+---
+title: Circuits
+description: Understanding quantum circuits in tsim
+---
+
+# Circuits
+
+A **Circuit** in tsim is a quantum circuit representation that extends Stim's circuit model with support for non-Clifford gates. It's a thin wrapper around `stim.Circuit` with additional functionality for T gates, parametric rotations, and advanced quantum operations.
+
+## Creating Circuits
+
+There are several ways to create circuits in tsim:
+
+### From Program Text
+
+The most common way is to use Stim program text with tsim's extended syntax:
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    H 0
+    T 0
+    CNOT 0 1
+    M 0 1
+''')
+```
+
+<Tip>
+  tsim supports all [Stim gates](https://github.com/quantumlib/Stim/wiki/Stim-v1.9-Gate-Reference) plus non-Clifford gates like `T`, `T_DAG`, `R_X`, `R_Y`, `R_Z`, and `U3`.
+</Tip>
+
+### From a File
+
+You can load circuits from file:
+
+```python
+circuit = tsim.Circuit.from_file('circuit.stim')
+```
+
+### From a Stim Circuit
+
+Convert existing Stim circuits:
+
+```python
+import stim
+
+stim_circ = stim.Circuit('''
+    H 0
+    CNOT 0 1
+''')
+
+tsim_circ = tsim.Circuit.from_stim_program(stim_circ)
+```
+
+### Empty Circuit
+
+Start with an empty circuit and build programmatically:
+
+```python
+circuit = tsim.Circuit()
+```
+
+## Building Circuits Programmatically
+
+### Appending Operations
+
+Use the `append()` method to add gates:
+
+```python
+circuit = tsim.Circuit()
+
+# Single-qubit gates
+circuit.append('H', 0)
+circuit.append('T', 1)
+
+# Two-qubit gates
+circuit.append('CNOT', [0, 1])
+
+# Measurements
+circuit.append('M', [0, 1])
+```
+
+### Non-Clifford Gates
+
+tsim handles non-Clifford gates specially:
+
+```python
+# T gates (stored as S with special tag)
+circuit.append('T', 0)      # T gate
+circuit.append('T_DAG', 1)  # T† gate
+
+# Rotation gates (single angle parameter)
+circuit.append('R_X', 0, arg=0.5)  # R_X(0.5π)
+circuit.append('R_Y', 1, arg=0.25) # R_Y(0.25π)
+circuit.append('R_Z', 2, arg=1.0)  # R_Z(π)
+
+# U3 gate (three parameters: theta, phi, lambda)
+circuit.append('U3', 0, arg=[0.5, 0.25, 0.125])
+```
+
+<Note>
+  Non-Clifford rotations are stored internally as identity gates with parametric tags. For example, `R_X(theta=0.5*pi)` becomes `I[R_X(theta=0.5*pi)]`.
+</Note>
+
+### Appending from Text
+
+You can also append multiple operations from a string:
+
+```python
+circuit = tsim.Circuit()
+circuit.append_from_stim_program_text('''
+    H 0 1
+    CNOT 0 1
+    M 0 1
+''')
+```
+
+## Circuit Properties
+
+Circuits expose several useful properties:
+
+```python
+circuit = tsim.Circuit('''
+    H 0 1
+    CNOT 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]
+    OBSERVABLE_INCLUDE(0) rec[-1]
+''')
+
+# Qubit count (largest qubit index + 1)
+print(circuit.num_qubits)  # 2
+
+# Number of measurement instructions
+print(circuit.num_measurements)  # 2
+
+# Number of detectors
+print(circuit.num_detectors)  # 1
+
+# Number of observables (largest index + 1)
+print(circuit.num_observables)  # 1
+
+# Number of TICK instructions
+print(circuit.num_ticks)
+```
+
+## Circuit Operations
+
+### Copying and Transforming
+
+```python
+# Create a copy
+new_circuit = circuit.copy()
+
+# Flatten repeat blocks
+flat_circuit = circuit.flattened()
+
+# Remove all noise
+noiseless = circuit.without_noise()
+
+# Remove detectors and observables
+no_annotations = circuit.without_annotations()
+
+# Get inverse circuit
+inverse = circuit.inverse()
+```
+
+<Note>
+  The `inverse()` method properly handles non-Clifford gates. For `U3(θ, φ, λ)`, the inverse is `U3(-θ, -λ, -φ)`. For rotation gates, the angle is negated.
+</Note>
+
+### Combining Circuits
+
+```python
+# Concatenate circuits
+combined = circuit1 + circuit2
+
+# In-place concatenation
+circuit1 += circuit2
+
+# Repeat circuit
+repeated = circuit * 5
+
+# In-place repetition
+circuit *= 3
+```
+
+### Slicing and Indexing
+
+```python
+# Get a single instruction
+instruction = circuit[0]
+
+# Get a slice as a new circuit
+subcircuit = circuit[2:5]
+
+# Get the length (number of instructions)
+num_instructions = len(circuit)
+```
+
+### Modifying Circuits
+
+```python
+# Pop an instruction from the end
+last_instruction = circuit.pop()
+
+# Pop from a specific index
+instruction = circuit.pop(3)
+```
+
+## Advanced Features
+
+### T-gate Counting
+
+Count the number of T gates (useful for understanding circuit complexity):
+
+```python
+t_count = circuit.tcount()
+```
+
+### Matrix and Tensor Representations
+
+```python
+# Get the unitary matrix
+matrix = circuit.to_matrix()
+
+# Get the tensor representation
+tensor = circuit.to_tensor()
+```
+
+<Warning>
+  These methods construct the full quantum state representation. Only use them for small circuits (typically ≤ 20 qubits).
+</Warning>
+
+### Accessing the ZX Graph
+
+tsim uses ZX-calculus internally. You can access the graph representation:
+
+```python
+# Get the ZX graph for the circuit
+graph = circuit.get_graph()
+
+# Get sampling graph (for measurement probability computation)
+meas_graph = circuit.get_sampling_graph(sample_detectors=False)
+det_graph = circuit.get_sampling_graph(sample_detectors=True)
+```
+
+### Detector Error Models
+
+Generate detector error models for error correction:
+
+```python
+dem = circuit.detector_error_model(
+    allow_gauge_detectors=False,
+    approximate_disjoint_errors=True
+)
+```
+
+<Note>
+  Unlike Stim, tsim allows non-deterministic observables by default when generating detector error models.
+</Note>
+
+### Circuit Diagrams
+
+Visualize circuits in multiple formats:
+
+```python
+# Timeline SVG (default)
+diagram = circuit.diagram('timeline-svg')
+
+# Time slice diagram
+diagram = circuit.diagram('timeslice-svg', tick=1)
+
+# ZX diagram
+diagram = circuit.diagram('pyzx')
+
+# ZX diagram for detector sampling
+diagram = circuit.diagram('pyzx-dets')
+
+# ZX diagram for measurement sampling
+diagram = circuit.diagram('pyzx-meas')
+```
+
+## Comparison with Other Circuits
+
+```python
+# Exact equality
+if circuit1 == circuit2:
+    print("Circuits are identical")
+
+# Approximate equality (for probabilistic operations)
+if circuit1.approx_equals(circuit2, atol=1e-6):
+    print("Circuits are approximately equal")
+```
+
+## String Representation
+
+```python
+# Convert to string (Stim program text)
+program_text = str(circuit)
+
+# Get a repr that can recreate the circuit
+repr_text = repr(circuit)
+print(repr_text)  # tsim.Circuit('''\n...\n''')
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Gates" icon="grid" href="/concepts/gates">
+    Learn about the gates supported by tsim
+  </Card>
+  <Card title="Samplers" icon="dice" href="/concepts/samplers">
+    Compile circuits into efficient samplers
+  </Card>
+</CardGroup>

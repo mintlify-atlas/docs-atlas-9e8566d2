@@ -1,0 +1,311 @@
+---
+title: "Compilation Pipeline"
+description: "Internal compilation pipeline from circuits to executable sampling programs"
+---
+
+## Overview
+
+Tsim uses a sophisticated multi-stage compilation pipeline to convert quantum circuits into efficient sampling programs. Understanding this pipeline is important for:
+- Performance optimization and tuning
+- Debugging simulation behavior
+- Extending tsim with custom compilation strategies
+- Understanding memory and computational costs
+
+<Warning>
+This documentation describes internal compilation details. For standard usage, the high-level sampler API handles compilation automatically. Direct use of compilation functions is only needed for advanced optimization or research applications.
+</Warning>
+
+## Compilation Stages
+
+The compilation process has two main phases:
+
+### Phase 1: Graph Preparation
+
+Performed by `prepare_graph()` in `src/tsim/core/graph.py:442`:
+
+1. **Parse circuit to ZX-graph**: Convert Stim circuit to ZX-calculus representation
+2. **Build sampling graph**: Compose with adjoint and add output nodes
+3. **Graph reduction**: Apply ZX-calculus rewrite rules via `zx.full_reduce()`
+4. **Error basis transformation**: Transform error parameters e₀, e₁, ... → f₀, f₁, ... via Gaussian elimination
+5. **Clear scalar**: Discard global phase terms (recomputed during normalization)
+
+```python
+from tsim.core.graph import prepare_graph
+import tsim
+
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+    X_ERROR(0.1) 0
+    M 0 1
+''')
+
+# Prepare for measurement sampling
+sampling_graph = prepare_graph(circuit, sample_detectors=False)
+print(f"Number of f-parameters: {sampling_graph.error_transform.shape[0]}")
+print(f"Number of outputs: {sampling_graph.num_outputs}")
+```
+
+### Phase 2: Program Compilation
+
+Performed by `compile_program()` in `src/tsim/compile/pipeline.py:19`:
+
+1. **Split into connected components**: Decompose graph into independent subgraphs
+2. **For each component**:
+   - Plug outputs according to mode (sequential or joint)
+   - Reduce each plugged graph
+   - Perform stabilizer rank decomposition
+   - Compile into JAX-compatible data structures
+3. **Assemble program**: Combine components with output ordering
+
+```python
+from tsim.core.graph import prepare_graph
+from tsim.compile.pipeline import compile_program
+import tsim
+
+circuit = tsim.Circuit('H 0\nCNOT 0 1\nM 0 1')
+prepared = prepare_graph(circuit, sample_detectors=False)
+
+# Compile for sequential sampling (measurement by measurement)
+program = compile_program(prepared, mode="sequential")
+print(f"Number of components: {len(program.components)}")
+```
+
+## Stabilizer Rank Decomposition
+
+Non-Clifford circuits cannot be efficiently simulated with stabilizer tableaux alone. Tsim uses stabilizer rank decomposition to express non-Clifford circuits as weighted sums of stabilizer states.
+
+### Algorithm
+
+Implemented in `src/tsim/compile/stabrank.py:51`:
+
+1. **U3 decomposition**: Recursively remove arbitrary rotation gates
+2. **Magic state decomposition**: Recursively remove T gates using Bravyi-Smolin-Smith decomposition
+
+Each T gate doubles the number of stabilizer components:
+
+```python
+import tsim
+
+# Clifford circuit: 1 stabilizer component
+clifford = tsim.Circuit('H 0\nCNOT 0 1\nS 0\nM 0 1')
+sampler = clifford.compile_sampler()
+print(f"Clifford components: {len(sampler._program.components[0].compiled_scalar_graphs[0].num_graphs)}")
+
+# Circuit with 3 T gates: 2³ = 8 stabilizer components
+t_circuit = tsim.Circuit('H 0\nT 0\nT 0\nT 0\nM 0')
+sampler = t_circuit.compile_sampler()
+print(f"T-gate components: likely 8 (depends on cancellations)")
+```
+
+### Complexity
+
+- **Time complexity**: O(2^t · poly(n)) where t is T-count, n is number of qubits
+- **Space complexity**: O(2^t · n) for storing decomposition
+- **Sampling complexity**: O(2^t) samples needed to estimate probabilities
+
+### BSS Decomposition
+
+The Bravyi-Smolin-Smith (BSS) decomposition replaces each T gate with a sum:
+
+```
+|ψ⟩ = T|ψ⟩ = (|0⟩⟨0| + e^(iπ/4)|1⟩⟨1|)|ψ⟩
+```
+
+Expressed as magic state injection:
+
+```
+T|ψ⟩ = 1/√2 (|+⟩ + e^(iπ/4)|-⟩) ⊗ |ψ⟩
+```
+
+This is represented in ZX-calculus and recursively decomposed.
+
+**Reference**: Bravyi & Gosset (2016), "Improved Classical Simulation of Quantum Circuits Dominated by Clifford Gates"
+
+## Compiled Program Structure
+
+The final `CompiledProgram` contains:
+
+```python
+class CompiledProgram:
+    components: tuple[CompiledComponent, ...]  # Independent circuit components
+    output_order: Array  # Mapping from component outputs to final output indices
+    num_outputs: int  # Total number of measurement/detector outputs
+    num_f_params: int  # Number of reduced error parameters
+    num_detectors: int  # Number of detector annotations
+```
+
+Each `CompiledComponent` contains:
+
+```python
+class CompiledComponent:
+    output_indices: tuple[int, ...]  # Output indices for this component
+    f_selection: Array  # Subset of f-parameters used by this component
+    compiled_scalar_graphs: tuple[CompiledScalarGraphs, ...]  # Graphs for each output prefix
+```
+
+Each `CompiledScalarGraphs` contains JAX arrays encoding:
+- Phase terms from parametric angles
+- Stabilizer state coefficients
+- Scalar factors (powers of √2, dyadic numbers)
+
+**Source**: `src/tsim/compile/compile.py:14`
+
+## Compilation Modes
+
+### Sequential Mode
+
+Used for measurement sampling. Compiles graphs for incrementally revealing measurements:
+
+```python
+mode = "sequential"  # Creates graphs for [0, 1, 2, ..., n] measurements revealed
+```
+
+For n outputs, creates n+1 graphs:
+- Graph 0: No measurements revealed (trace over all)
+- Graph 1: First measurement revealed
+- Graph 2: First two measurements revealed
+- ...
+- Graph n: All measurements revealed
+
+This enables efficient sequential sampling where each measurement is sampled conditioned on previous outcomes.
+
+### Joint Mode
+
+Used for probability estimation. Compiles only boundary graphs:
+
+```python
+mode = "joint"  # Creates graphs for [0, n] measurements revealed
+```
+
+Creates only 2 graphs:
+- Graph 0: No measurements revealed (normalization)
+- Graph n: All measurements revealed
+
+This is sufficient for computing joint probabilities without sequential sampling overhead.
+
+## Performance Characteristics
+
+### Compilation Time
+
+- **Clifford circuits**: O(n²) in number of gates (via Gaussian elimination)
+- **Non-Clifford circuits**: O(2^t · n²) where t is T-count
+- **Graph reduction**: O(n³) worst-case, typically much faster in practice
+
+### Sampling Time
+
+After compilation:
+- **Per-sample cost**: O(2^t · k) where k is number of parameters (error bits + revealed measurements)
+- **Clifford circuits** (t=0): Linear-time sampling
+- **Low T-count circuits** (t ≤ 10): Practical sampling
+- **High T-count circuits** (t > 20): Prohibitively expensive
+
+### Memory Usage
+
+- **Prepared graph**: O(n) for graph structure
+- **Compiled program**: O(2^t · k) for stabilizer decomposition
+- **Sampler state**: O(k) for parameter vectors
+
+## When Compilation Happens
+
+Compilation is triggered automatically when creating samplers:
+
+```python
+import tsim
+
+circuit = tsim.Circuit('H 0\nT 0\nM 0')
+
+# Compilation happens here
+sampler = circuit.compile_sampler()
+
+# Subsequent sampling is fast (no recompilation)
+samples = sampler.sample(shots=1000)
+```
+
+The compiled sampler can be reused efficiently:
+
+```python
+import tsim
+import time
+
+circuit = tsim.Circuit('H 0\nT 0\nT 0\nT 0\nM 0')
+
+# First call: includes compilation time
+start = time.time()
+sampler = circuit.compile_sampler()
+samples1 = sampler.sample(shots=1000)
+print(f"First call: {time.time() - start:.3f}s")
+
+# Subsequent calls: only sampling time
+start = time.time()
+samples2 = sampler.sample(shots=1000)
+print(f"Second call: {time.time() - start:.3f}s")
+```
+
+## Optimization Tips
+
+### Reduce T-count
+
+Use circuit optimization to minimize T-count:
+
+```python
+import tsim
+import pyzx_param as zx
+
+# Original circuit
+circuit = tsim.Circuit('H 0\nT 0\nH 0\nT 0\nH 0')
+print(f"Original T-count: {circuit.tcount()}")
+
+# Optimize via ZX-calculus
+graph = circuit.get_graph()
+zx.full_reduce(graph, paramSafe=True)
+# Convert back to circuit if needed
+```
+
+### Reuse Compiled Samplers
+
+Compile once, sample many times:
+
+```python
+import tsim
+
+circuit = tsim.Circuit('H 0\nT 0\nT 0\nM 0')
+sampler = circuit.compile_sampler()  # Expensive
+
+# Cheap: reuse sampler
+for _ in range(100):
+    samples = sampler.sample(shots=100)
+```
+
+### Parallelize Independent Components
+
+The compiler automatically detects independent circuit components. Circuits with isolated subcircuits compile more efficiently:
+
+```python
+import tsim
+
+# Two independent qubits - compiles to 2 components
+circuit = tsim.Circuit('''
+    H 0
+    T 0
+    M 0
+    H 1
+    T 1
+    M 1
+''')
+sampler = circuit.compile_sampler()
+print(f"Components: {len(sampler._program.components)}")
+```
+
+## References
+
+- Bravyi & Gosset (2016): "Improved Classical Simulation of Quantum Circuits Dominated by Clifford Gates"
+- Bravyi et al. (2019): "Simulation of quantum circuits by low-rank stabilizer decompositions"
+- van de Wetering (2020): "ZX-calculus for the working quantum computer scientist"
+- Kissinger & van de Wetering (2020): "PyZX: Large Scale Automated Diagrammatic Reasoning"
+
+## See Also
+
+- [ZX-Graph Operations](/api/advanced/zx-graph) - Low-level graph manipulation
+- [Samplers](/concepts/samplers) - High-level sampling interface
+- [Circuit API](/api/circuit) - Circuit construction and properties

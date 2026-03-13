@@ -1,0 +1,161 @@
+---
+title: 'CompiledMeasurementSampler'
+description: 'Samples measurement outcomes from a quantum circuit'
+---
+
+The `CompiledMeasurementSampler` class provides efficient sampling of measurement outcomes from a compiled quantum circuit. It uses sequential decomposition with autoregressive sampling to generate measurement results.
+
+## Constructor
+
+```python
+CompiledMeasurementSampler(circuit: Circuit, *, seed: int | None = None)
+```
+
+Create a measurement sampler by compiling the circuit.
+
+<ParamField path="circuit" type="Circuit" required>
+  The quantum circuit to compile for measurement sampling.
+</ParamField>
+
+<ParamField path="seed" type="int | None" default="None">
+  Random seed for JAX random number generation. If None, a random seed is generated automatically.
+</ParamField>
+
+<Note>
+  The compilation process converts the circuit into an optimized representation for fast sampling. This is done once during initialization, allowing for efficient repeated sampling.
+</Note>
+
+## Methods
+
+### sample
+
+```python
+sample(shots: int, *, batch_size: int = 1024) -> np.ndarray
+```
+
+Sample measurement outcomes from the circuit.
+
+<ParamField path="shots" type="int" required>
+  The number of times to sample every measurement in the circuit.
+</ParamField>
+
+<ParamField path="batch_size" type="int" default="1024">
+  The number of samples to process in each batch. When using a GPU, it is recommended to increase this value until VRAM is fully utilized for maximum performance.
+</ParamField>
+
+<ResponseField name="return" type="np.ndarray">
+  A numpy array of shape `(shots, num_measurements)` containing boolean measurement samples. Each row represents one shot, and each column represents a measurement result (False for 0, True for 1).
+</ResponseField>
+
+### Example
+
+```python
+import tsim
+import numpy as np
+
+# Create a Bell state circuit with measurements
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+    M 0 1
+''')
+
+# Compile the sampler
+sampler = circuit.compile_sampler(seed=42)
+
+# Sample 1000 measurement outcomes
+samples = sampler.sample(shots=1000)
+
+print(f"Shape: {samples.shape}")  # (1000, 2)
+print(f"First 5 samples:\n{samples[:5]}")
+
+# Count correlations
+correlated = np.sum(samples[:, 0] == samples[:, 1])
+print(f"Correlated outcomes: {correlated}/1000")
+```
+
+## Performance Considerations
+
+### Batch Size Tuning
+
+The `batch_size` parameter significantly affects performance:
+
+- **CPU**: Use smaller batch sizes (default 1024 is usually good)
+- **GPU**: Increase batch size to fully utilize VRAM for maximum throughput
+- **Memory**: Larger batch sizes require more memory but improve throughput
+
+```python
+# For GPU with plenty of VRAM
+sampler = circuit.compile_sampler()
+samples = sampler.sample(shots=100000, batch_size=10000)
+
+# For CPU or limited memory
+samples = sampler.sample(shots=100000, batch_size=512)
+```
+
+### Compilation Statistics
+
+The sampler's `__repr__` provides useful compilation statistics:
+
+```python
+sampler = circuit.compile_sampler()
+print(sampler)
+# CompiledMeasurementSampler(42 graphs, 5 error channel bits, 8 outputs for largest cc, ≤ 15 parameters, 120 A terms, 45 B terms, 30 C terms, 25 D terms, 2.3 MB)
+```
+
+This shows:
+- Number of compiled graphs
+- Error channel bits (for noisy circuits)
+- Largest connected component size
+- Parameter and term counts
+- Total memory usage
+
+## Advanced Usage
+
+### With Noise
+
+```python
+import tsim
+
+# Circuit with depolarizing noise
+circuit = tsim.Circuit('''
+    H 0
+    DEPOLARIZE1(0.01) 0
+    CNOT 0 1
+    DEPOLARIZE2(0.02) 0 1
+    M 0 1
+''')
+
+sampler = circuit.compile_sampler(seed=123)
+samples = sampler.sample(shots=10000)
+
+# Analyze error rates
+error_rate = np.sum(samples[:, 0] != samples[:, 1]) / 10000
+print(f"Estimated error rate: {error_rate:.4f}")
+```
+
+### Multiple Sampling Rounds
+
+```python
+# Compile once, sample many times
+sampler = circuit.compile_sampler(seed=42)
+
+for experiment in range(10):
+    samples = sampler.sample(shots=1000)
+    # Process samples for this experiment
+    mean_values = np.mean(samples, axis=0)
+    print(f"Experiment {experiment}: {mean_values}")
+```
+
+## Comparison with CompiledDetectorSampler
+
+| Feature | CompiledMeasurementSampler | CompiledDetectorSampler |
+|---------|---------------------------|-------------------------|
+| Samples | Raw measurement outcomes | Detector and observable values |
+| Use case | Direct measurement results | Error correction analysis |
+| Output shape | `(shots, num_measurements)` | `(shots, num_detectors)` or `(shots, num_detectors + num_observables)` |
+| Required annotations | Measurement operations (M, MR, etc.) | DETECTOR and OBSERVABLE_INCLUDE instructions |
+
+<Note>
+  For quantum error correction applications, use `CompiledDetectorSampler` instead to directly sample detector events rather than raw measurements.
+</Note>

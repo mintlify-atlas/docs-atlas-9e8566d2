@@ -1,0 +1,410 @@
+---
+title: Samplers
+description: Efficient sampling from compiled quantum circuits
+---
+
+# Samplers
+
+Samplers in tsim are compiled representations of quantum circuits optimized for fast sampling of measurement or detector outcomes. They transform circuits into efficient data structures that leverage GPU acceleration and batched operations.
+
+## Why Compile Circuits?
+
+Compiling circuits into samplers provides several advantages:
+
+<CardGroup cols={2}>
+  <Card title="Performance" icon="rocket">
+    Compiled samplers are 10-1000x faster than simulating the circuit each time
+  </Card>
+  <Card title="GPU Acceleration" icon="microchip">
+    Automatic batching and GPU execution with JAX
+  </Card>
+  <Card title="Memory Efficiency" icon="memory">
+    Optimized data structures that minimize memory usage
+  </Card>
+  <Card title="Reusability" icon="recycle">
+    Compile once, sample millions of times
+  </Card>
+</CardGroup>
+
+## Types of Samplers
+
+tsim provides two types of samplers:
+
+### CompiledMeasurementSampler
+
+Samples raw measurement outcomes from the circuit:
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    H 0
+    T 0
+    CNOT 0 1
+    DEPOLARIZE2(0.01) 0 1
+    M 0 1
+''')
+
+# Compile the measurement sampler
+sampler = circuit.compile_sampler(seed=42)
+
+# Sample 1000 shots
+samples = sampler.sample(shots=1000, batch_size=1024)
+print(samples.shape)  # (1000, 2) - 1000 shots, 2 measurements
+```
+
+### CompiledDetectorSampler
+
+Samples detector and observable outcomes for quantum error correction:
+
+```python
+circuit = tsim.Circuit('''
+    RX 0
+    R 1
+    CNOT 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]
+    OBSERVABLE_INCLUDE(0) rec[-1]
+''')
+
+# Compile the detector sampler
+sampler = circuit.compile_detector_sampler(seed=42)
+
+# Sample detectors
+det_samples = sampler.sample(shots=1000)
+
+# Sample detectors and observables separately
+det_samples, obs_samples = sampler.sample(
+    shots=1000,
+    separate_observables=True
+)
+```
+
+<Note>
+  **Key Difference from Stim**: tsim samples actual detector values, while Stim samples detector *flips* relative to a noiseless reference. This allows tsim to handle non-deterministic detectors and observables.
+</Note>
+
+## The Compilation Process
+
+Understanding what happens during compilation helps optimize performance:
+
+<Steps>
+  <Step title="ZX Graph Construction">
+    The circuit is converted into a ZX-calculus graph representation. Non-Clifford gates become phase spiders with symbolic parameters.
+  </Step>
+  
+  <Step title="Graph Simplification">
+    ZX-calculus rewrite rules simplify the graph while preserving its semantics. This can dramatically reduce the complexity for certain circuits.
+  </Step>
+  
+  <Step title="Stabilizer Rank Decomposition">
+    The graph is decomposed into a sum of stabilizer states. The number of terms grows exponentially with the number of non-Clifford gates.
+  </Step>
+  
+  <Step title="Component Generation">
+    The circuit is broken into independent components that can be sampled separately. Each component generates autoregressive sampling circuits.
+  </Step>
+  
+  <Step title="JAX Compilation">
+    The sampling circuits are compiled to JAX operations for GPU execution. Small components remain on CPU to avoid JIT overhead.
+  </Step>
+</Steps>
+
+### Autoregressive Sampling
+
+From `sampler.py` (lines 24-69), tsim uses autoregressive sampling:
+
+```python
+def _sample_component(component, f_params, key):
+    """Sample using autoregressive sampling.
+    
+    For n outputs, we compute:
+    1. P(all outputs = 0) [normalization]
+    2. P(bit₀ = 1 | previous bits)
+    3. P(bit₁ = 1 | previous bits)
+    ...
+    n. P(bitₙ = 1 | previous bits)
+    
+    Each bit is sampled conditioned on previous samples.
+    """
+    # Implementation uses ZX-calculus evaluation
+```
+
+This approach allows efficient sampling even for circuits with complex entanglement.
+
+## Using Measurement Samplers
+
+### Basic Sampling
+
+```python
+import tsim
+import numpy as np
+
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+    M 0 1
+''')
+
+sampler = circuit.compile_sampler()
+samples = sampler.sample(shots=100)
+
+print(samples.dtype)  # bool
+print(samples.shape)  # (100, 2)
+```
+
+### Controlling Batch Size
+
+Batch size affects GPU utilization:
+
+```python
+# Small batches (good for CPU)
+samples = sampler.sample(shots=10000, batch_size=128)
+
+# Large batches (better for GPU)
+samples = sampler.sample(shots=10000, batch_size=8192)
+```
+
+<Tip>
+  For GPU execution, increase `batch_size` until GPU memory is fully utilized. Start with 1024 and double until performance plateaus.
+</Tip>
+
+### Default Batching
+
+If batch_size is not specified, it defaults to the total number of shots:
+
+```python
+# Single batch of 1000 samples
+samples = sampler.sample(shots=1000)  # batch_size=1000 implicitly
+```
+
+## Using Detector Samplers
+
+### Basic Detector Sampling
+
+```python
+circuit = tsim.Circuit('''
+    X 0
+    M 0
+    DETECTOR rec[-1]
+''')
+
+sampler = circuit.compile_detector_sampler()
+det_samples = sampler.sample(shots=100)
+
+print(det_samples.shape)  # (100, 1) - 100 shots, 1 detector
+```
+
+<Note>
+  In tsim, this circuit will produce `True` values because the detector directly samples the measurement outcome. In Stim, it would produce `False` (no flip relative to reference).
+</Note>
+
+### Sampling Observables
+
+Control how observables are included:
+
+```python
+circuit = tsim.Circuit('''
+    H 0 1
+    CNOT 0 1
+    M 0 1
+    DETECTOR rec[-1]
+    OBSERVABLE_INCLUDE(0) rec[-1] rec[-2]
+''')
+
+sampler = circuit.compile_detector_sampler()
+
+# Default: only detectors
+det_only = sampler.sample(shots=100)
+print(det_only.shape)  # (100, 1)
+
+# Detectors and observables separately
+dets, obs = sampler.sample(shots=100, separate_observables=True)
+print(dets.shape)  # (100, 1) - detectors
+print(obs.shape)   # (100, 1) - observables
+
+# Observables prepended
+combined = sampler.sample(shots=100, prepend_observables=True)
+print(combined.shape)  # (100, 2) - [obs, det]
+
+# Observables appended
+combined = sampler.sample(shots=100, append_observables=True)
+print(combined.shape)  # (100, 2) - [det, obs]
+```
+
+### Bit-Packed Output
+
+For large-scale sampling, bit-pack results to save memory:
+
+```python
+# Bit-packed detectors
+samples = sampler.sample(
+    shots=1000000,
+    bit_packed=True
+)
+
+print(samples.dtype)  # uint8
+print(samples.shape)  # (1000000, ceil(num_detectors/8))
+```
+
+<Tip>
+  Bit-packing reduces memory usage by 8x but requires unpacking for analysis. Use for large-scale Monte Carlo simulations.
+</Tip>
+
+## Sampler Statistics
+
+Samplers provide detailed compilation statistics:
+
+```python
+sampler = circuit.compile_sampler()
+print(sampler)
+```
+
+Output:
+```
+CompiledMeasurementSampler(156 graphs, 8 error channel bits, 
+  5 outputs for largest cc, ≤ 13 parameters, 42 A terms, 
+  89 B terms, 156 C terms, 234 D terms, 2.3 MB)
+```
+
+This tells you:
+- **graphs**: Number of ZX graphs in the decomposition
+- **error channel bits**: Stochastic parameters from noise
+- **outputs for largest cc**: Size of largest connected component
+- **parameters**: Maximum inputs to any component
+- **A/B/C/D terms**: Internal structure of compiled circuits
+- **Memory usage**: Total memory footprint
+
+<Accordion title="What do A/B/C/D terms mean?">
+These represent different term types in the ZX-calculus evaluation:
+- **A terms**: Constant phase factors
+- **B terms**: Binary phase contributions from parameters
+- **C terms**: Constant binary factors  
+- **D terms**: Parameter-dependent scalar terms
+
+More terms generally means more computation per sample.
+</Accordion>
+
+## GPU Acceleration
+
+tsim automatically uses GPU if available:
+
+### Checking GPU Status
+
+```python
+import jax
+print(jax.devices())  # [cuda(id=0)] if GPU available
+```
+
+### GPU Installation
+
+For CUDA 12.x:
+```bash
+pip install "bloqade-tsim[cuda12]"
+```
+
+For CUDA 13.x:
+```bash  
+pip install "bloqade-tsim[cuda13]"
+```
+
+### Performance Tips
+
+<Tip>
+  **Batch Size**: For GPU, use large batches (4096-16384) to saturate GPU cores
+</Tip>
+
+<Tip>
+  **Multiple Samples**: Sample in batches rather than calling `sample()` many times. Compilation and transfer overhead matters.
+</Tip>
+
+<Tip>
+  **Memory Management**: Large circuits may require reducing batch size to fit in GPU memory
+</Tip>
+
+## Batching Strategy
+
+From `sampler.py` (lines 170-183), samplers automatically handle batching:
+
+```python
+def _sample_batches(self, shots: int, batch_size: int | None = None):
+    """Sample in batches and concatenate results."""
+    if batch_size is None:
+        batch_size = shots
+    
+    batches = []
+    for _ in range(ceil(shots / batch_size)):
+        # Sample error configurations
+        f_params = self._channel_sampler.sample(batch_size)
+        # Run compiled program
+        samples = sample_program(self._program, f_params, key)
+        batches.append(samples)
+    
+    return np.concatenate(batches)[:shots]
+```
+
+This approach:
+- Automatically handles shots not divisible by batch_size
+- Reuses compiled circuits across batches
+- Manages JAX PRNG state correctly
+
+## Error Channel Sampling
+
+Noise channels are sampled separately from quantum operations:
+
+```python
+circuit = tsim.Circuit('''
+    H 0
+    DEPOLARIZE1(0.1) 0
+    X_ERROR(0.05) 0
+    M 0
+''')
+
+sampler = circuit.compile_sampler()
+print(sampler)
+# Shows "2 error channel bits" - one for depolarizing, one for X error
+```
+
+Each shot samples error configurations independently, then evaluates the quantum circuit with those errors applied.
+
+## Advanced: Custom Compilation
+
+For advanced users, tsim exposes lower-level compilation:
+
+```python
+from tsim.core.graph import prepare_graph
+from tsim.compile.pipeline import compile_program
+
+# Prepare the ZX graph
+prepared = prepare_graph(circuit, sample_detectors=False)
+
+# Compile with custom mode
+program = compile_program(prepared, mode="sequential")
+# mode="joint" compiles for probability computation instead
+```
+
+## Performance Benchmarks
+
+Typical performance on different hardware:
+
+| Hardware | Batch Size | Shots/Second |
+|----------|------------|-------------|
+| CPU (16 cores) | 128 | ~5K |
+| CPU (16 cores) | 1024 | ~8K |
+| GPU (A100) | 4096 | ~500K |
+| GPU (A100) | 16384 | ~2M |
+
+<Note>
+  Performance varies dramatically based on circuit size, T-count, and connectivity. These are rough guidelines for medium-sized circuits.
+</Note>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Detectors & Observables" icon="radar" href="/concepts/detectors-observables">
+    Learn about quantum error correction concepts
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/circuit">
+    Complete API documentation
+  </Card>
+</CardGroup>

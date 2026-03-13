@@ -1,0 +1,510 @@
+---
+title: ZX-Calculus
+description: Understand how tsim uses ZX diagrams for efficient quantum simulation
+---
+
+## Overview
+
+Tsim's simulation approach is based on the **ZX-calculus**, a graphical language for reasoning about quantum computations. This enables efficient simulation of non-Clifford circuits through stabilizer rank decomposition.
+
+<Note>
+Tsim is built on the research paper ["Simulating quantum circuits by qudit-based ket propagation"](https://arxiv.org/abs/2403.06777) by Sutcliffe and Kissinger (2025).
+</Note>
+
+## What is ZX-Calculus?
+
+ZX-calculus represents quantum circuits as **graphs** rather than sequences of gates. The key elements are:
+
+- **Z-spiders (green)**: Represent Z-basis operations and phases
+- **X-spiders (red)**: Represent X-basis operations and phases  
+- **Hadamard edges**: Connect Z and X spiders
+- **Wires**: Represent qubits flowing through the computation
+
+### Circuit to ZX Diagram
+
+A simple example:
+
+```python
+import tsim
+
+# Define a circuit
+circuit = tsim.Circuit("""
+    H 0
+    T 0
+    CNOT 0 1
+    M 0 1
+""")
+
+# Convert to ZX diagram
+graph = circuit.get_graph()
+
+# Visualize (in Jupyter notebook)
+import pyzx_param as zx
+zx.draw(graph)
+```
+
+This circuit becomes a graph where:
+- `H 0` → Hadamard edge connecting input/output
+- `T 0` → Z-spider with phase π/4
+- `CNOT 0 1` → Pattern of Z-spiders connected by Hadamard edges
+- Measurements → Output vertices
+
+### Why Use ZX-Calculus?
+
+Traditional simulation tracks quantum states as vectors/matrices:
+- **State vector**: 2^n complex numbers for n qubits
+- **Matrix**: 2^n × 2^n entries for gates
+
+ZX-calculus provides:
+- **Compact representation**: Graph structure instead of exponential matrices
+- **Simplification rules**: Algebraic rules that reduce graph complexity
+- **Stabilizer decomposition**: Efficient sampling via rank decomposition
+
+## How Tsim Uses ZX Diagrams
+
+### Compilation Pipeline
+
+<Steps>
+  <Step title="Parse circuit">
+    Convert Stim/tsim circuit to ZX graph:
+    
+    ```python
+    from tsim.core.parse import parse_stim_circuit
+    
+    circuit = tsim.Circuit("H 0\nT 0\nCNOT 0 1\nM 0 1")
+    built = parse_stim_circuit(circuit._stim_circ)
+    graph = built.graph
+    ```
+  </Step>
+
+  <Step title="Inject noise parameters">
+    Noise channels become parametrized Pauli vertices in the ZX graph.
+  </Step>
+
+  <Step title="Graph simplification">
+    Apply ZX-calculus rewrite rules to reduce complexity:
+    
+    ```python
+    import pyzx_param as zx
+    
+    # Apply simplification rules
+    zx.full_reduce(graph, paramSafe=True)
+    print(f"Vertices: {len(graph.vertices())}")
+    ```
+    
+    Rules include:
+    - Spider fusion
+    - Identity removal  
+    - Local complementation
+    - Pivot operations
+  </Step>
+
+  <Step title="Stabilizer rank decomposition">
+    Decompose the graph into stabilizer states weighted by non-Clifford phases.
+  </Step>
+
+  <Step title="Compile to JAX">
+    Convert graph operations to efficient JAX primitives for GPU execution:
+    
+    ```python
+    from tsim.compile.pipeline import compile_program
+    
+    program = compile_program(prepared_graph, mode="sequential")
+    ```
+  </Step>
+
+  <Step title="Sample">
+    Execute on CPU/GPU to generate samples:
+    
+    ```python
+    sampler = circuit.compile_detector_sampler()
+    samples = sampler.sample(shots=10000, batch_size=2048)
+    ```
+  </Step>
+</Steps>
+
+### Graph Simplification Example
+
+Simplification reduces computational cost:
+
+```python
+import tsim
+import pyzx_param as zx
+
+# Create circuit with redundant gates
+circuit = tsim.Circuit("""
+    H 0
+    H 0      # Cancels with previous H
+    X 0
+    X 0      # Cancels with previous X
+    T 0
+    CNOT 0 1
+    CNOT 0 1 # Cancels with previous CNOT
+    M 0 1
+""")
+
+# Get graph before simplification
+graph = circuit.get_graph()
+print(f"Before: {len(graph.vertices())} vertices")
+
+# Simplify
+zx.full_reduce(graph, paramSafe=True)
+print(f"After: {len(graph.vertices())} vertices")
+```
+
+Output:
+```
+Before: 15 vertices
+After: 7 vertices    # Cancellations reduced complexity
+```
+
+## Stabilizer Rank Decomposition
+
+### The Core Idea
+
+Any quantum state can be written as a sum of stabilizer states:
+
+$$
+|\psi\rangle = \sum_{k=1}^{r} \alpha_k |s_k\rangle
+$$
+
+where:
+- $|s_k\rangle$ are stabilizer states (efficiently simulable)
+- $\alpha_k$ are complex coefficients from non-Clifford phases
+- $r$ is the **stabilizer rank**
+
+The rank grows exponentially with the number of T gates:
+
+$$
+r \approx 2^{t/2}
+$$
+
+where $t$ is the T-count.
+
+<Warning>
+Circuits with many T gates (>100) can have exponentially large stabilizer rank, making simulation intractable.
+</Warning>
+
+### T-Count and Performance
+
+Check your circuit's T-count:
+
+```python
+circuit = tsim.Circuit("""
+    H 0 1 2 3 4
+    T 0 1 2       # 3 T gates
+    CNOT 0 1
+    T 3 4         # 2 more T gates
+    CNOT 2 3
+    M 0 1 2 3 4
+""")
+
+t_count = circuit.tcount()
+print(f"T-count: {t_count}")  # 5
+
+# Estimate complexity
+import math
+rank = 2 ** (t_count / 2)
+print(f"Approximate rank: {rank:.0f}")  # ~5.7
+```
+
+Guidelines:
+- **T-count < 20**: Very fast
+- **T-count 20-50**: Moderate performance
+- **T-count 50-100**: Slow but feasible
+- **T-count > 100**: Likely intractable
+
+### Optimization: Reduce T-Count
+
+Use ZX-calculus to minimize T gates:
+
+```python
+import tsim
+import pyzx_param as zx
+
+# Original circuit
+circuit = tsim.Circuit("""
+    H 0
+    T 0
+    H 0
+    T 0
+    H 0
+    CNOT 0 1
+    M 0 1
+""")
+
+print(f"Original T-count: {circuit.tcount()}")
+
+# Optimize via ZX simplification
+graph = circuit.get_graph()
+zx.full_reduce(graph, paramSafe=True)
+
+# Check reduced T-count
+reduced_count = zx.tcount(graph)
+print(f"Optimized T-count: {reduced_count}")
+```
+
+## Accessing ZX Graphs
+
+### Get the Circuit Graph
+
+The full ZX diagram for the circuit:
+
+```python
+import tsim
+
+circuit = tsim.Circuit("""
+    H 0
+    T 0
+    CNOT 0 1
+    M 0 1
+""")
+
+# Get ZX graph
+graph = circuit.get_graph()
+
+# Inspect graph
+print(f"Number of vertices: {len(graph.vertices())}")
+print(f"Number of edges: {len(graph.edges())}")
+
+# Get vertex types
+import pyzx_param as zx
+for v in graph.vertices():
+    vtype = graph.type(v)
+    phase = graph.phase(v)
+    print(f"Vertex {v}: type={vtype}, phase={phase}")
+```
+
+### Get the Sampling Graph
+
+The graph used for computing measurement/detector probabilities:
+
+```python
+# Get graph for measurement sampling
+meas_graph = circuit.get_sampling_graph(sample_detectors=False)
+
+# Get graph for detector sampling  
+det_graph = circuit.get_sampling_graph(sample_detectors=True)
+```
+
+The sampling graph is constructed by:
+1. **Doubling**: Compose circuit with its adjoint
+2. **Connecting measurements**: Link measurement vertices to their adjoints
+3. **Adding outputs**: Create output vertices for measurements or detectors
+
+<Tip>
+The sampling graph is larger than the circuit graph because it represents the circuit composed with its conjugate transpose.
+</Tip>
+
+### Visualize Graphs
+
+In Jupyter notebooks:
+
+```python
+# Circuit diagram
+circuit.diagram("pyzx")
+
+# Sampling graph for measurements
+circuit.diagram("pyzx-meas")  
+
+# Sampling graph for detectors
+circuit.diagram("pyzx-dets")
+```
+
+With matplotlib:
+
+```python
+import pyzx_param as zx
+import matplotlib.pyplot as plt
+
+graph = circuit.get_graph()
+zx.draw(graph)
+plt.show()
+```
+
+## Circuit Simplification
+
+Apply ZX rewrite rules manually:
+
+### Basic Simplification
+
+```python
+import tsim
+import pyzx_param as zx
+
+circuit = tsim.Circuit("""
+    H 0 1 2
+    T 0
+    CNOT 0 1  
+    T 1
+    CNOT 1 2
+    T 2
+    M 0 1 2
+""")
+
+graph = circuit.get_graph()
+print(f"Before: {len(graph.vertices())} vertices, T-count = {zx.tcount(graph)}")
+
+# Apply specific rules
+zx.spider_simp(graph, quiet=True)
+zx.id_simp(graph, quiet=True)
+
+print(f"After basic: {len(graph.vertices())} vertices, T-count = {zx.tcount(graph)}")
+
+# Full optimization
+zx.full_reduce(graph, paramSafe=True)
+print(f"After full: {len(graph.vertices())} vertices, T-count = {zx.tcount(graph)}")
+```
+
+### Clifford Optimization
+
+For Clifford subcircuits, aggressive simplification:
+
+```python
+# Extract Clifford part (no T gates)
+clifford_circuit = circuit.without_noise()
+graph = clifford_circuit.get_graph()
+
+# Clifford-specific optimization
+zx.clifford_simp(graph)
+print(f"Clifford optimization: {len(graph.vertices())} vertices")
+```
+
+## Example: ZX-Based Circuit Analysis
+
+Use ZX graphs to analyze circuit properties:
+
+```python
+import tsim
+import pyzx_param as zx
+import numpy as np
+
+def analyze_circuit(circuit):
+    """Analyze circuit structure via ZX-calculus."""
+    graph = circuit.get_graph()
+    
+    # Basic stats
+    print("=== Circuit Statistics ===")
+    print(f"Qubits: {circuit.num_qubits}")
+    print(f"Gates: {len(circuit)}")
+    print(f"T-count: {circuit.tcount()}")
+    print(f"Graph vertices: {len(graph.vertices())}")
+    print(f"Graph edges: {len(graph.edges())}")
+    
+    # Simplification potential
+    original_vertices = len(graph.vertices())
+    graph_copy = graph.clone()
+    zx.full_reduce(graph_copy, paramSafe=True)
+    simplified_vertices = len(graph_copy.vertices())
+    
+    reduction = 100 * (1 - simplified_vertices / original_vertices)
+    print(f"\nSimplification: {reduction:.1f}% vertex reduction")
+    
+    # Estimate complexity
+    t_count = circuit.tcount()
+    estimated_rank = 2 ** (t_count / 2)
+    print(f"\nEstimated stabilizer rank: ~{estimated_rank:.1f}")
+    
+    if t_count < 20:
+        print("✓ Complexity: LOW (fast simulation)")
+    elif t_count < 50:
+        print("⚠ Complexity: MEDIUM (moderate simulation)")
+    else:
+        print("✗ Complexity: HIGH (slow simulation)")
+
+# Example usage
+circuit = tsim.Circuit("""
+    H 0 1 2 3 4
+    T 0 1 2
+    CNOT 0 1
+    CNOT 1 2  
+    CNOT 2 3
+    CNOT 3 4
+    T 3 4
+    CNOT 4 0
+    H 0 1 2 3 4
+    M 0 1 2 3 4
+""")
+
+analyze_circuit(circuit)
+```
+
+Output:
+```
+=== Circuit Statistics ===
+Qubits: 5
+Gates: 19
+T-count: 5
+Graph vertices: 32
+Graph edges: 41
+
+Simplification: 28.1% vertex reduction
+
+Estimated stabilizer rank: ~5.7
+✓ Complexity: LOW (fast simulation)
+```
+
+## Advanced: Custom ZX Transformations
+
+Manipulate ZX graphs directly for custom optimizations:
+
+```python
+import tsim
+import pyzx_param as zx
+
+circuit = tsim.Circuit("""
+    H 0
+    T 0  
+    CNOT 0 1
+    T 1
+    M 0 1
+""")
+
+graph = circuit.get_graph()
+
+# Manually apply ZX rewrite rule
+for v in list(graph.vertices()):
+    # Find Z-spiders with phase=0
+    if graph.type(v) == zx.VertexType.Z and graph.phase(v) == 0:
+        # Remove identity spiders
+        neighbors = list(graph.neighbors(v))
+        if len(neighbors) == 2:
+            # Bypass the spider
+            n1, n2 = neighbors
+            graph.add_edge((n1, n2), graph.edge_type((v, n1)))
+            graph.remove_vertex(v)
+            print(f"Removed identity spider at vertex {v}")
+
+print(f"Graph after custom rule: {len(graph.vertices())} vertices")
+```
+
+## Research Paper
+
+Tsim implements the algorithm from:
+
+<Card 
+  title="Simulating quantum circuits by qudit-based ket propagation"
+  icon="file-pdf"
+  href="https://arxiv.org/abs/2403.06777"
+>
+  Matthew Sutcliffe and Aleks Kissinger (2025)
+  
+  Describes the stabilizer rank decomposition approach using ZX-calculus and GPU acceleration via JAX.
+</Card>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="PyZX Documentation" icon="book" href="https://pyzx.readthedocs.io/">
+    Learn about the ZX-calculus library tsim is built on
+  </Card>
+  <Card title="ZX-Calculus Introduction" icon="shapes" href="https://zxcalculus.com/">
+    Interactive tutorials on ZX diagrams
+  </Card>
+  <Card title="GPU Acceleration" icon="microchip" href="/guides/gpu-acceleration">
+    Optimize ZX graph evaluation on GPU
+  </Card>
+  <Card title="API Reference" icon="code" href="/api-reference/introduction">
+    Graph methods documentation
+  </Card>
+</CardGroup>

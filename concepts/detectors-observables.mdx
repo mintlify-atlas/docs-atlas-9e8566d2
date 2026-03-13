@@ -1,0 +1,427 @@
+---
+title: Detectors & Observables
+description: Understanding detectors and observables for quantum error correction
+---
+
+# Detectors & Observables
+
+Detectors and observables are essential concepts in quantum error correction (QEC). They define how measurement outcomes are combined to detect errors and track logical qubit information.
+
+## What are Detectors?
+
+A **detector** is an XOR combination of measurement outcomes that should deterministically equal a known value in the absence of errors. In QEC, detectors correspond to stabilizer measurements that detect error syndromes.
+
+```python
+import tsim
+
+circuit = tsim.Circuit('''
+    # Prepare Bell pair
+    H 0
+    CNOT 0 1
+    
+    # Measure both qubits
+    M 0 1
+    
+    # Detector: measurement outcomes should match
+    DETECTOR rec[-1] rec[-2]
+''')
+```
+
+In this example:
+- `rec[-1]` refers to the most recent measurement (qubit 1)
+- `rec[-2]` refers to the second-most-recent measurement (qubit 0)
+- The detector XORs these values: it fires (outputs True) if the measurements differ
+
+### Detector Syntax
+
+```stim
+DETECTOR rec[-1] rec[-2] rec[-3]
+```
+
+This creates a detector that computes `rec[-1] ⊕ rec[-2] ⊕ rec[-3]`.
+
+<Note>
+  Negative indices reference measurements relative to the current point in the circuit. `rec[-1]` is always the most recent measurement.
+</Note>
+
+## What are Observables?
+
+An **observable** (also called logical observable) is an XOR combination of measurements that tracks the value of a logical qubit. Unlike detectors, observables represent information we care about preserving.
+
+```python
+circuit = tsim.Circuit('''
+    # Encode logical qubit into [7,1,3] Steane code
+    # ... encoding circuit ...
+    
+    # Measure in logical X basis
+    M 0 1 2 3 4 5 6
+    
+    # Logical X observable
+    OBSERVABLE_INCLUDE(0) rec[-1] rec[-2] rec[-3] rec[-4]
+''')
+```
+
+Observables are numbered with indices starting from 0:
+- `OBSERVABLE_INCLUDE(0)` contributes to observable #0 (typically logical Z)
+- `OBSERVABLE_INCLUDE(1)` contributes to observable #1 (typically logical X)
+
+### Observable Syntax
+
+```stim
+OBSERVABLE_INCLUDE(0) rec[-1] rec[-2]
+OBSERVABLE_INCLUDE(0) rec[-5] rec[-6]  # Can appear multiple times
+OBSERVABLE_INCLUDE(1) rec[-3] rec[-4]  # Different observable
+```
+
+Multiple `OBSERVABLE_INCLUDE` instructions with the same index accumulate via XOR.
+
+## tsim vs Stim: Key Differences
+
+tsim's approach to detectors and observables differs from Stim in an important way:
+
+<CardGroup cols={2}>
+  <Card title="Stim Behavior" icon="s">
+    Samples detector **flips** relative to a noiseless reference sample. Requires deterministic detectors.
+  </Card>
+  <Card title="tsim Behavior" icon="t">
+    Samples **actual detector values**. Supports non-deterministic detectors and observables.
+  </Card>
+</CardGroup>
+
+### Example: Non-Deterministic Detector
+
+```python
+import tsim
+
+# This detector is non-deterministic
+circuit = tsim.Circuit('''
+    X 0
+    M 0
+    DETECTOR rec[-1]
+''')
+
+sampler = circuit.compile_detector_sampler()
+samples = sampler.sample(shots=100)
+
+print(samples)  # All True in tsim
+```
+
+**In tsim**: Samples are `True` because the measurement outcome is 1.
+
+**In Stim**: This would error (gauge detector) or produce `False` values (flip relative to reference sample of 1).
+
+### Why This Matters
+
+tsim's approach enables:
+
+1. **Non-Clifford QEC**: Detectors can involve non-deterministic non-Clifford operations
+2. **Simpler Mental Model**: Sample actual values rather than flips
+3. **Flexible Testing**: Can test detectors that wouldn't work in Stim
+
+<Warning>
+  When converting Stim-based decoders to tsim, you may need to adjust for this difference. If your decoder expects detector flips, you can XOR with a reference sample.
+</Warning>
+
+## Using Detector Samplers
+
+### Basic Detector Sampling
+
+```python
+circuit = tsim.Circuit('''
+    # Surface code stabilizer measurement
+    RX 0 1 2 3  # Data qubits
+    RX 4 5      # Ancilla qubits
+    
+    # X-stabilizers
+    CNOT 4 0
+    CNOT 4 1
+    M 4
+    DETECTOR rec[-1]
+    
+    CNOT 5 2
+    CNOT 5 3  
+    M 5
+    DETECTOR rec[-1]
+    
+    # Logical observable
+    M 0 1 2 3
+    OBSERVABLE_INCLUDE(0) rec[-1] rec[-2] rec[-3] rec[-4]
+''')
+
+# Compile detector sampler
+sampler = circuit.compile_detector_sampler(seed=42)
+
+# Sample detectors only
+det_samples = sampler.sample(shots=1000)
+print(det_samples.shape)  # (1000, 2) - two detectors
+
+# Sample detectors and observables separately  
+det_samples, obs_samples = sampler.sample(
+    shots=1000,
+    separate_observables=True
+)
+print(det_samples.shape)  # (1000, 2)
+print(obs_samples.shape)  # (1000, 1)
+```
+
+### Observable Output Options
+
+From `sampler.py` (lines 315-367), detector samplers provide flexible output formats:
+
+```python
+sampler = circuit.compile_detector_sampler()
+
+# Only detectors (default)
+det = sampler.sample(shots=100)
+
+# Detectors and observables in separate arrays
+det, obs = sampler.sample(shots=100, separate_observables=True)
+
+# Observables prepended [obs..., det...]
+combined = sampler.sample(shots=100, prepend_observables=True)
+
+# Observables appended [det..., obs...]
+combined = sampler.sample(shots=100, append_observables=True)
+
+# Bit-packed for memory efficiency
+det_packed = sampler.sample(shots=1000000, bit_packed=True)
+```
+
+## Detector Error Models
+
+Detector error models (DEMs) describe how physical errors cause detector firing patterns:
+
+```python
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+    DEPOLARIZE2(0.01) 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]
+''')
+
+# Generate detector error model
+dem = circuit.detector_error_model(
+    allow_gauge_detectors=False,
+    approximate_disjoint_errors=True
+)
+
+print(dem)
+```
+
+### DEM Generation Options
+
+From `circuit.py` (lines 414-492), tsim's DEM generation supports:
+
+- **`decompose_errors`**: Break composite errors into simpler components (not supported in tsim)
+- **`flatten_loops`**: Expand repeat blocks in the output
+- **`allow_gauge_detectors`**: Allow non-deterministic detectors (False verifies determinism)
+- **`approximate_disjoint_errors`**: Treat disjoint Pauli channels as independent
+- **`ignore_decomposition_failures`**: Don't error on undecomposable errors
+- **`block_decomposition_from_introducing_remnant_edges`**: Control graph decomposition
+
+<Note>
+  Unlike Stim, tsim allows **non-deterministic observables** by default. This is critical for non-Clifford QEC protocols.
+</Note>
+
+## Practical Examples
+
+### Repetition Code
+
+```python
+import tsim
+import numpy as np
+
+def repetition_code_circuit(distance: int, noise_p: float) -> tsim.Circuit:
+    """Create a repetition code circuit."""
+    c = tsim.Circuit()
+    
+    # Initialize
+    for i in range(distance):
+        c.append('R', i)
+    
+    # Syndrome measurement
+    for i in range(distance - 1):
+        c.append('CNOT', [i, i+1])
+        c.append('DEPOLARIZE2', [i, i+1], arg=noise_p)
+    
+    # Measure and detect
+    for i in range(distance):
+        c.append('M', i)
+    
+    # Parity checks
+    for i in range(distance - 1):
+        # Use string to create detector
+        c.append_from_stim_program_text(f'DETECTOR rec[-{distance-i}] rec[-{distance-i-1}]')
+    
+    # Logical observable
+    c.append_from_stim_program_text(f'OBSERVABLE_INCLUDE(0) rec[-1]')
+    
+    return c
+
+# Create and sample
+circuit = repetition_code_circuit(distance=5, noise_p=0.01)
+sampler = circuit.compile_detector_sampler()
+
+det, obs = sampler.sample(shots=10000, separate_observables=True)
+
+# Analyze error rates
+detector_error_rate = np.mean(det, axis=0)
+logical_error_rate = np.mean(obs)
+
+print(f"Detector firing rates: {detector_error_rate}")
+print(f"Logical error rate: {logical_error_rate}")
+```
+
+### Surface Code Stabilizers
+
+```python
+def surface_code_stabilizers(size: int) -> tsim.Circuit:
+    """Create surface code stabilizer measurements."""
+    c = tsim.Circuit()
+    
+    # Data qubits: 0 to size^2-1
+    # Ancilla qubits: size^2 to ...
+    
+    n_data = size * size
+    ancilla_idx = n_data
+    
+    # X-stabilizers (star operators)
+    for row in range(size-1):
+        for col in range(size-1):
+            anc = ancilla_idx
+            ancilla_idx += 1
+            
+            # Reset ancilla
+            c.append('R', anc)
+            
+            # CNOT to 4 neighboring data qubits
+            data_qubits = [
+                row * size + col,
+                row * size + col + 1,
+                (row+1) * size + col,
+                (row+1) * size + col + 1,
+            ]
+            
+            for dq in data_qubits:
+                c.append('CNOT', [anc, dq])
+            
+            # Measure ancilla
+            c.append('M', anc)
+            c.append_from_stim_program_text(f'DETECTOR rec[-1]')
+    
+    return c
+
+circuit = surface_code_stabilizers(size=3)
+print(circuit)
+```
+
+## Measurement Record References
+
+The measurement record is a crucial concept:
+
+```python
+circuit = tsim.Circuit('''
+    M 0        # rec[0] or rec[-4]
+    M 1        # rec[1] or rec[-3]
+    M 2        # rec[2] or rec[-2]
+    M 3        # rec[3] or rec[-1]
+    
+    DETECTOR rec[-4] rec[-1]  # XOR of qubits 0 and 3
+    OBSERVABLE_INCLUDE(0) rec[0] rec[1] rec[2]  # Absolute indexing
+''')
+```
+
+<Warning>
+  Negative indices (`rec[-1]`) are relative and safer for composed circuits. Positive indices (`rec[0]`) are absolute and can break if circuits are combined.
+</Warning>
+
+## Converting Measurements to Detectors
+
+Use the `compile_m2d_converter` to convert measurement samples to detection events:
+
+```python
+circuit = tsim.Circuit('''
+    H 0
+    CNOT 0 1
+    M 0 1
+    DETECTOR rec[-1] rec[-2]
+''')
+
+# Get measurement samples
+meas_sampler = circuit.compile_sampler()
+meas_samples = meas_sampler.sample(shots=100)
+
+# Convert to detection events
+m2d = circuit.compile_m2d_converter()
+det_samples = np.array([
+    m2d.convert(measurements=shot, separate_observables=False)
+    for shot in meas_samples
+])
+
+print(det_samples.shape)  # (100, 1) - one detector
+```
+
+<Tip>
+  For most use cases, use `compile_detector_sampler()` directly rather than converting measurements. It's much faster.
+</Tip>
+
+## Gauge Detectors
+
+A **gauge detector** is non-deterministic even under noiseless evolution:
+
+```python
+# This is a gauge detector
+circuit = tsim.Circuit('''
+    H 0
+    M 0
+    DETECTOR rec[-1]
+''')
+```
+
+In Stim, this would require careful handling. In tsim, it works naturally:
+
+```python
+sampler = circuit.compile_detector_sampler()
+samples = sampler.sample(shots=1000)
+
+# Samples are roughly 50% True, 50% False
+print(f"Mean: {np.mean(samples)}")  # ~0.5
+```
+
+<Note>
+  To verify detectors are deterministic (not gauge), use `allow_gauge_detectors=False` when generating DEMs:
+  
+  ```python
+  dem = circuit.detector_error_model(allow_gauge_detectors=False)
+  ```
+  
+  This will error if any detector is non-deterministic.
+</Note>
+
+## Coordinates and Metadata
+
+Detectors can include coordinate metadata for visualization and decoding:
+
+```python
+circuit = tsim.Circuit('''
+    M 0
+    DETECTOR(0, 0, 0) rec[-1]
+    
+    M 1
+    DETECTOR(1, 0, 0) rec[-1]
+''')
+```
+
+Coordinates are preserved in detector error models and can be accessed programmatically.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Samplers" icon="dice" href="/concepts/samplers">
+    Learn how to compile and use samplers efficiently
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/circuit">
+    Complete API documentation
+  </Card>
+</CardGroup>
