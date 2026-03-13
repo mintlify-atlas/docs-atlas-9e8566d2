@@ -1,0 +1,99 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "tsim",
+  "projectDescription": "GPU-accelerated quantum circuit sampler via ZX-calculus stabilizer rank decomposition with support for non-Clifford gates",
+  "theme": "aspen",
+  "primaryColor": "#b21e1e",
+  "lightColor": "#e59f82",
+  "darkColor": "#e0dbd9",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/circuits",
+              "concepts/gates",
+              "concepts/samplers",
+              "concepts/detectors-observables"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/migrating-from-stim",
+              "guides/gpu-acceleration",
+              "guides/noise-models",
+              "guides/zx-calculus"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core API",
+            "pages": [
+              "api/circuit",
+              "api/compiled-measurement-sampler",
+              "api/compiled-detector-sampler"
+            ]
+          },
+          {
+            "group": "Gates & Instructions",
+            "pages": [
+              "api/gates/clifford-gates",
+              "api/gates/non-clifford-gates",
+              "api/gates/rotation-gates",
+              "api/gates/noise-channels"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "api/advanced/zx-graph",
+              "api/advanced/compilation",
+              "api/advanced/detector-error-model"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Clifford+T circuit simulation via stabilizer rank decomposition",
+    "Support for all Stim instructions plus non-Clifford gates (T, T_DAG, R_X, R_Y, R_Z, U3)",
+    "GPU acceleration via JAX for fast sampling",
+    "Compatible with Stim API for easy migration",
+    "Supports non-deterministic detectors and observables",
+    "ZX-calculus based circuit simplification"
+  ],
+  "publicApiSurface": [
+    "tsim.Circuit",
+    "tsim.CompiledMeasurementSampler",
+    "tsim.CompiledDetectorSampler",
+    "Circuit.append()",
+    "Circuit.compile_sampler()",
+    "Circuit.compile_detector_sampler()",
+    "Circuit.detector_error_model()",
+    "CompiledMeasurementSampler.sample()",
+    "CompiledDetectorSampler.sample()",
+    "T gate",
+    "T_DAG gate",
+    "R_X gate",
+    "R_Y gate",
+    "R_Z gate",
+    "U3 gate"
+  ]
+}
